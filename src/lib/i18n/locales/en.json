@@ -851,7 +851,8 @@
       "copyright": {
         "sc": "SC",
         "jp": "JP",
-        "en": "EN"
+        "en": "EN",
+        "en-2020": "TCG (2020)"
       }
     },
     "delete": "Delete",

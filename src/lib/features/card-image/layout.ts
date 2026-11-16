@@ -267,6 +267,7 @@ export const CARD_IMAGE_COPYRIGHT_OPTIONS: StringOption[] = [
   { value: "sc", labelKey: "editor.card_image_option.copyright.sc" },
   { value: "jp", labelKey: "editor.card_image_option.copyright.jp" },
   { value: "en", labelKey: "editor.card_image_option.copyright.en" },
+  { value: "en-2020", labelKey: "editor.card_image_option.copyright.en-2020" },
 ];
 
 export const CARD_IMAGE_EFFECT_BLOCK_BORDER_STYLE_OPTIONS: StringOption[] = [
