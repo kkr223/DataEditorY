@@ -134,11 +134,14 @@ import { commitWorkspaceCardDraft } from '#lib/modules/card/workbench/cardDraftW
   async function generateImages() {
     const tab = get(activeTab);
     if (!tab?.path) return;
-    if (!outputDir.trim()) {
-      showToast($_('showcase_image.output_dir_required'), 'error');
-      return;
+    const canPickOutputDir = host.capabilities.directoryPicker;
+    if (canPickOutputDir) {
+      if (!outputDir.trim()) {
+        showToast($_('showcase_image.output_dir_required'), 'error');
+        return;
+      }
+      setCardShowcaseOutputDir(outputDir);
     }
-    setCardShowcaseOutputDir(outputDir);
     if (!(await commitWorkspaceCardDraft(tab.id))) return;
 
     isRunning = true;
@@ -169,10 +172,10 @@ import { commitWorkspaceCardDraft } from '#lib/modules/card/workbench/cardDraftW
           headText,
         });
         firstPageBlob ??= blob;
-        const outputPath = join(
-          outputDir,
-          `${baseName}-${String(index + 1).padStart(2, '0')}.png`,
-        );
+        const fileName = `${baseName}-${String(index + 1).padStart(2, '0')}.png`;
+        const outputPath = canPickOutputDir
+          ? join(outputDir, fileName)
+          : `vfs://exports/${fileName}`;
         await writeBinaryFile(outputPath, new Uint8Array(await blob.arrayBuffer()));
         progress = { current: index + 1, total: pages.length };
       }
@@ -181,7 +184,11 @@ import { commitWorkspaceCardDraft } from '#lib/modules/card/workbench/cardDraftW
       appendWorkspaceTaskHistory({
         kind: 'card.showcase-image',
         label: $_('showcase_image.title'),
-        summary: { cardCount: cards.length, imageCount: pages.length, outputDir },
+        summary: {
+          cardCount: cards.length,
+          imageCount: pages.length,
+          outputDir: canPickOutputDir ? outputDir : 'download',
+        },
       });
       showToast($_('showcase_image.done', {
         values: { cards: String(cards.length), images: String(pages.length) },
