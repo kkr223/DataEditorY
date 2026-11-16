@@ -53,6 +53,7 @@ import {
 } from '#lib/application/workspace/lifecycle.ts';
 import { SETTINGS_WORKSPACE_ID, workspaceState } from '#lib/core/workspace/store.svelte.ts';
 import { hasWorkspaceCardDraftUndo } from '#lib/modules/card/workbench/cardDraftWorkspaceState.svelte.ts';
+import { layoutState } from '#lib/stores/layoutMode.svelte.ts';
 
 const PRELOAD_RETRY_KEY = 'dataeditory:preload-retry';
 const OPEN_HISTORY_HIDE_DELAY_MS = 180;
@@ -100,6 +101,8 @@ export function createShellLayoutController() {
     state.theme = next;
     document.documentElement.setAttribute('data-theme', next);
     localStorage.setItem('theme', next);
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) meta.content = next === 'light' ? '#f4f7fc' : '#15191f';
   }
 
   function toggleLanguage() {
@@ -270,6 +273,7 @@ export function createShellLayoutController() {
 
   function handleGlobalKeydown(event: KeyboardEvent) {
     if (event.defaultPrevented || event.repeat || event.isComposing) return;
+    if (layoutState.mode === 'mobile' && layoutState.coarsePointer) return;
 
     const key = event.key.toLowerCase();
     const shortcuts = appSettingsState.values.shortcutBindings;

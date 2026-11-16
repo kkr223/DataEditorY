@@ -24,6 +24,8 @@
   } from '#lib/application/workspace/commandBus.ts';
   import { startDocumentStateSync } from '#lib/platform/store.svelte.ts';
   import { documentRuntime } from '#lib/platform/appRuntime.ts';
+  import { host } from '#lib/platform/host/index.ts';
+  import { layoutState, startLayoutModeSync } from '#lib/stores/layoutMode.svelte.ts';
 
   setupI18n();
 
@@ -31,6 +33,10 @@
   const shellController = createShellLayoutController();
   const dialogsController = createShellDialogsController();
   const extensionTools = documentRuntime.registry.findGlobalTools();
+  let mobileShellPromise: Promise<typeof import('#lib/features/mobile/MobileShell.svelte')> | null = null;
+  function loadMobileShell() {
+    return mobileShellPromise ??= import('#lib/features/mobile/MobileShell.svelte');
+  }
   let activeExtensionToolId = $state<string | null>(null);
   let loadedExtensionTool = $state<{ id: string; component: Component } | null>(null);
   let extensionToolLoadSequence = 0;
@@ -43,6 +49,10 @@
   const MAX_UI_SCALE = 1.32;
 
   function syncUiScale() {
+    if (layoutState.mode !== 'desktop') {
+      document.documentElement.style.setProperty('--ui-scale', '1');
+      return;
+    }
     const widthScale = window.innerWidth / REFERENCE_VIEWPORT_WIDTH;
     const heightScale = window.innerHeight / REFERENCE_VIEWPORT_HEIGHT;
     const rawScale = Math.min(widthScale, heightScale);
@@ -88,6 +98,7 @@
   );
 
   onMount(() => {
+    const stopLayoutMode = startLayoutModeSync({ adaptive: host.kind === 'web' });
     const stopDocumentSync = startDocumentStateSync();
     const cleanupShell = shellController.setup();
     const cleanupDialogs = dialogsController.setup();
@@ -98,6 +109,7 @@
       cleanupShell?.();
       cleanupDialogs?.();
       stopDocumentSync();
+      stopLayoutMode();
       window.removeEventListener('resize', syncUiScale);
       document.documentElement.style.removeProperty('--ui-scale');
     };
@@ -114,60 +126,84 @@
   </div>
 {:else}
   <div class="app-container">
-    <AppTopBar
-      theme={shellController.state.theme}
-      hasActiveCdb={Boolean($activeTab?.path)}
-      hasPackageTarget={Boolean(dialogsController.getCurrentPackageCdbPath())}
-      isMergeBusy={dialogsController.isMergeTaskRunning()}
-      isPackageBusy={dialogsController.isPackageTaskRunning()}
-      isOpenHistoryVisible={shellController.state.isOpenHistoryVisible}
-      recentEntries={shellController.recentEntries.current}
-      onOpen={shellController.handleOpen}
-      onCreate={shellController.handleCreate}
-      onCreateFilteredCdb={dialogsController.openCreateFilteredCdbDialog}
-      onMergeCdb={dialogsController.openMergeCdbDialog}
-      onBatchCdbEdit={openBatchCdbEditTool}
-      extensionTools={extensionTools.map((tool) => ({
-        id: tool.id,
-        label: $_(tool.labelKey),
-        disabled: Boolean(tool.requiresActiveCdb && !$activeTab?.path),
-      }))}
-      onOpenExtensionTool={openExtensionTool}
-      onAssetCheck={() => { isAssetCheckOpen = true; }}
-      onOpenSettings={openSettingsWorkspace}
-      onPackageZip={dialogsController.handlePackageZip}
-      onPackageYpk={dialogsController.handlePackageYpk}
-      onShowPackageMenu={dialogsController.showPackageMenu}
-      onHidePackageMenu={dialogsController.hidePackageMenu}
-      isPackageMenuVisible={dialogsController.state.isPackageMenuVisible}
-      onToggleTheme={shellController.toggleTheme}
-      onToggleLanguage={shellController.toggleLanguage}
-      onShowOpenHistory={shellController.showOpenHistory}
-      onHideOpenHistory={shellController.hideOpenHistoryWithDelay}
-      onHideOpenHistoryImmediately={shellController.hideOpenHistoryImmediately}
-      onOpenRecent={shellController.handleOpenRecent}
-      onRemoveRecent={shellController.handleRemoveRecent}
-    />
-
-    <AppTabBar
-      workspaces={topLevelWorkspaces}
-      activeWorkspaceId={topLevelActiveWorkspaceId}
-      onActivateWorkspace={shellController.activateWorkspaceDocument}
-      onMoveWorkspace={(id, targetId, placement) => documentRuntime.moveDocument(id, targetId, placement)}
-      onSaveWorkspace={saveWorkspaceDocument}
-      onSaveWorkspaceAs={saveWorkspaceDocumentAs}
-      onCloseWorkspace={shellController.handleCloseWorkspace}
-      onOpenAnother={shellController.handleOpen}
-    />
-
-    <main class="main-content">
-      {@render children()}
-      <FileDragOverlay
-        active={shellController.state.isFileDragActive}
-        message={shellController.state.dragOverlayMessage || $_('nav.drag_open_cdb')}
-        hint={$_('nav.drag_open_cdb_hint')}
+    {#if layoutState.mode === 'mobile'}
+      {#await loadMobileShell() then module}
+        {@const MobileShell = module.default}
+        <MobileShell
+          theme={shellController.state.theme}
+          extensionTools={extensionTools.map((tool) => ({
+            id: tool.id,
+            label: $_(tool.labelKey),
+            disabled: Boolean(tool.requiresActiveCdb && !$activeTab?.path),
+          }))}
+          onOpen={shellController.handleOpen}
+          onCreate={shellController.handleCreate}
+          onOpenRecent={shellController.handleOpenRecent}
+          onRemoveRecent={shellController.handleRemoveRecent}
+          onActivateWorkspace={shellController.activateWorkspaceDocument}
+          onCloseWorkspace={shellController.handleCloseWorkspace}
+          onCreateFilteredCdb={dialogsController.openCreateFilteredCdbDialog}
+          onOpenExtensionTool={openExtensionTool}
+          onToggleTheme={shellController.toggleTheme}
+          onToggleLanguage={shellController.toggleLanguage}
+        />
+      {/await}
+    {:else}
+      <AppTopBar
+        theme={shellController.state.theme}
+        hasActiveCdb={Boolean($activeTab?.path)}
+        hasPackageTarget={Boolean(dialogsController.getCurrentPackageCdbPath())}
+        isMergeBusy={dialogsController.isMergeTaskRunning()}
+        isPackageBusy={dialogsController.isPackageTaskRunning()}
+        isOpenHistoryVisible={shellController.state.isOpenHistoryVisible}
+        recentEntries={shellController.recentEntries.current}
+        onOpen={shellController.handleOpen}
+        onCreate={shellController.handleCreate}
+        onCreateFilteredCdb={dialogsController.openCreateFilteredCdbDialog}
+        onMergeCdb={dialogsController.openMergeCdbDialog}
+        onBatchCdbEdit={openBatchCdbEditTool}
+        extensionTools={extensionTools.map((tool) => ({
+          id: tool.id,
+          label: $_(tool.labelKey),
+          disabled: Boolean(tool.requiresActiveCdb && !$activeTab?.path),
+        }))}
+        onOpenExtensionTool={openExtensionTool}
+        onAssetCheck={() => { isAssetCheckOpen = true; }}
+        onOpenSettings={openSettingsWorkspace}
+        onPackageZip={dialogsController.handlePackageZip}
+        onPackageYpk={dialogsController.handlePackageYpk}
+        onShowPackageMenu={dialogsController.showPackageMenu}
+        onHidePackageMenu={dialogsController.hidePackageMenu}
+        isPackageMenuVisible={dialogsController.state.isPackageMenuVisible}
+        onToggleTheme={shellController.toggleTheme}
+        onToggleLanguage={shellController.toggleLanguage}
+        onShowOpenHistory={shellController.showOpenHistory}
+        onHideOpenHistory={shellController.hideOpenHistoryWithDelay}
+        onHideOpenHistoryImmediately={shellController.hideOpenHistoryImmediately}
+        onOpenRecent={shellController.handleOpenRecent}
+        onRemoveRecent={shellController.handleRemoveRecent}
       />
-    </main>
+
+      <AppTabBar
+        workspaces={topLevelWorkspaces}
+        activeWorkspaceId={topLevelActiveWorkspaceId}
+        onActivateWorkspace={shellController.activateWorkspaceDocument}
+        onMoveWorkspace={(id, targetId, placement) => documentRuntime.moveDocument(id, targetId, placement)}
+        onSaveWorkspace={saveWorkspaceDocument}
+        onSaveWorkspaceAs={saveWorkspaceDocumentAs}
+        onCloseWorkspace={shellController.handleCloseWorkspace}
+        onOpenAnother={shellController.handleOpen}
+      />
+
+      <main class="main-content">
+        {@render children()}
+        <FileDragOverlay
+          active={shellController.state.isFileDragActive}
+          message={shellController.state.dragOverlayMessage || $_('nav.drag_open_cdb')}
+          hint={$_('nav.drag_open_cdb_hint')}
+        />
+      </main>
+    {/if}
 
     <CreateFilteredCdbDialog
       open={dialogsController.state.isCreateFilteredCdbOpen}
@@ -209,6 +245,7 @@
     justify-content: center;
     align-items: center;
     height: 100vh;
+    height: 100dvh;
     color: var(--text-secondary);
   }
 
@@ -216,6 +253,7 @@
     display: flex;
     flex-direction: column;
     height: 100vh;
+    height: 100dvh;
     width: 100vw;
   }
 

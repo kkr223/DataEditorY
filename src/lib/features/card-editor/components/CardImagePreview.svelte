@@ -91,5 +91,37 @@
     max-height: 92vh;
     object-fit: contain;
     background: #000;
+    touch-action: pinch-zoom;
+  }
+
+  :global([data-layout='mobile']) .image-preview-backdrop {
+    padding: 0;
+    background: #000;
+  }
+
+  :global([data-layout='mobile']) .image-preview-dialog {
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: none;
+    background: #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  :global([data-layout='mobile']) .image-preview-close {
+    top: calc(12px + env(safe-area-inset-top, 0px));
+    right: 12px;
+    width: 44px;
+    height: 44px;
+    font-size: 22px;
+  }
+
+  :global([data-layout='mobile']) .image-preview-img {
+    max-width: 100vw;
+    max-height: 100dvh;
   }
 </style>

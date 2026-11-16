@@ -70,4 +70,29 @@
       transform: translateX(0);
     }
   }
+
+  :global([data-layout='mobile']) .toast-container {
+    top: auto;
+    right: 16px;
+    left: 16px;
+    bottom: calc(var(--bar-height, 56px) + max(env(safe-area-inset-bottom, 0px), var(--keyboard-inset, 0px)) + 12px);
+    align-items: center;
+  }
+
+  :global([data-layout='mobile']) .toast {
+    width: 100%;
+    max-width: none;
+    animation-name: toast-in-mobile;
+  }
+
+  @keyframes toast-in-mobile {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
 </style>

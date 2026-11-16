@@ -284,10 +284,17 @@
     transition: background-color 0.16s ease, opacity 0.16s ease, transform 0.16s ease;
   }
 
-  .tab-close:hover {
-    background: var(--interactive-soft-bg);
-    opacity: 1;
-    transform: none;
+  @media (hover: hover) {
+    .tab-close:hover {
+      background: var(--interactive-soft-bg);
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  :global([data-layout='compact']) .tab-close {
+    width: 32px;
+    height: 32px;
   }
 
   .tab-add {

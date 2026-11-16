@@ -18,6 +18,8 @@ import { commitWorkspaceCardDraft } from '#lib/modules/card/workbench/cardDraftW
   } from '#lib/native/cdbApi.ts';
   import { parseBatchInput, formatBatchValue, type BatchEditableField } from '#lib/domain/card/batchInput.ts';
   import BatchFieldInput from './BatchFieldInput.svelte';
+  import AdaptiveDialog from '#lib/components/AdaptiveDialog.svelte';
+  import { layoutState } from '#lib/stores/layoutMode.svelte.ts';
   import {
     addCardsToGroup,
     appendWorkspaceTaskHistory,
@@ -243,9 +245,181 @@ import { commitWorkspaceCardDraft } from '#lib/modules/card/workbench/cardDraftW
   }
 
   onDestroy(invalidatePreview);
+
+  let mobileStep = $state<'target' | 'fields' | 'preview'>('target');
+  const isMobile = $derived(layoutState.mode === 'mobile');
+
+  $effect(() => {
+    if (open) {
+      mobileStep = 'target';
+    }
+  });
+
+  async function goToMobileStep(step: 'target' | 'fields' | 'preview') {
+    mobileStep = step;
+    if (step === 'preview' && targetCount > 0) {
+      await buildPreview();
+    }
+  }
 </script>
 
-{#if open}
+{#if open && isMobile}
+  <AdaptiveDialog
+    {open}
+    title={$_('batch_cdb.title')}
+    subtitle={$activeTab?.name ?? ''}
+    closeDisabled={isRunning}
+    onClose={closeDialog}
+  >
+    <div class="mobile-step-bar" role="tablist">
+      <button type="button" class="step-pill" class:active={mobileStep === 'target'} onclick={() => void goToMobileStep('target')}>
+        1. {$_('mobile.step_target')}
+      </button>
+      <button type="button" class="step-pill" class:active={mobileStep === 'fields'} onclick={() => void goToMobileStep('fields')}>
+        2. {$_('mobile.step_fields')}
+      </button>
+      <button type="button" class="step-pill" class:active={mobileStep === 'preview'} onclick={() => void goToMobileStep('preview')}>
+        3. {$_('mobile.step_preview')}
+      </button>
+    </div>
+
+    {#if mobileStep === 'target'}
+      <h3 class="section-heading"><span>1</span>{$_('batch_cdb.scope')}<small>{targetCount} {$_('batch_cdb.cards_unit')}</small></h3>
+      <div class="target-row">
+        <label>
+          <input type="radio" bind:group={target} value="selection" disabled={isRunning} />
+          {$_('batch_cdb.target_selection')}
+        </label>
+        <label>
+          <input type="radio" bind:group={target} value="filter" disabled={isRunning} />
+          {$_('batch_cdb.target_filter')}
+        </label>
+        <label>
+          <input type="radio" bind:group={target} value="group" disabled={isRunning} />
+          {$_('card_group.target_group')}
+        </label>
+      </div>
+      {#if target === 'group'}
+        <select bind:value={selectedGroupId} disabled={isRunning} aria-label={$_('card_group.target_group')}>
+          <option value="">{$_('card_group.no_group')}</option>
+          {#each getCardGroups() as group}<option value={group.id}>{group.name} · {group.cardIds.length}</option>{/each}
+        </select>
+      {/if}
+      <details class="group-panel">
+        <summary>{$_('batch_cdb.manage_groups')}</summary>
+        <div class="group-create-row">
+          <input type="text" bind:value={groupName} placeholder={$_('card_group.name_placeholder')} disabled={isRunning} aria-label={$_('card_group.name_placeholder')} />
+          <button type="button" class="secondary-action" disabled={isRunning} onclick={() => void saveCurrentTargetAsGroup()}>
+            {$_('card_group.save_target')}
+          </button>
+        </div>
+        {#if target === 'group'}
+          <div class="group-manage-row">
+            <button type="button" class="secondary-action" onclick={addSelectionToCurrentGroup} disabled={isRunning || !selectedGroupId}>
+              {$_('card_group.add_selection')}
+            </button>
+            <button type="button" class="secondary-action" onclick={removeSelectionFromCurrentGroup} disabled={isRunning || !selectedGroupId}>
+              {$_('card_group.remove_selection')}
+            </button>
+            <button type="button" class="danger-action" onclick={deleteCurrentGroup} disabled={isRunning || !selectedGroupId}>
+              {$_('editor.delete')}
+            </button>
+          </div>
+        {/if}
+      </details>
+    {:else if mobileStep === 'fields'}
+      <h3 class="section-heading"><span>2</span>{$_('batch_cdb.changes')}</h3>
+      <p class="section-hint">{$_('batch_cdb.operations_hint')}</p>
+      <div class="operations">
+        {#each operations as operation, index (operation.id)}
+          <div class="operation-row">
+            <div class="operation-heading">
+              <code>{String(index + 1).padStart(2, '0')}</code>
+              <select bind:value={operation.field} disabled={isRunning} aria-label={$_('batch_cdb.field')} onchange={() => { operation.value = ''; operation.clear = false; }}>
+                {#each fieldOptions as option}
+                  <option value={option}>{$_(`batch_cdb.fields.${option}`)}</option>
+                {/each}
+              </select>
+              <button type="button" class="icon-btn" onclick={() => removeOperation(operation.id)} disabled={isRunning || operations.length === 1} aria-label={$_('batch_cdb.remove_operation')}>×</button>
+            </div>
+            {#if operation.clear}
+              <div class="reset-value">{$_('batch_cdb.reset_value')}</div>
+            {:else}
+              <BatchFieldInput field={operation.field} value={operation.value} disabled={isRunning} onChange={(value) => { operation.value = value; }} />
+            {/if}
+            <div class="operation-footnote">
+              <label><input type="checkbox" bind:checked={operation.clear} disabled={isRunning} />{$_('batch_cdb.clear_field')}</label>
+              {#if operation.field === 'setcode'}<span>{$_('batch_cdb.setcode_hint')}</span>{/if}
+            </div>
+          </div>
+        {/each}
+      </div>
+      <button type="button" class="add-operation" onclick={addOperation} disabled={isRunning}>
+        + {$_('batch_cdb.add_operation')}
+      </button>
+    {:else}
+      <h3 class="section-heading"><span>3</span>{$_('batch_cdb.preview')}</h3>
+      {#if preview}
+        <div class="preview">
+          <div class="preview-number"><b>{preview.changedCount}</b><span>{$_('batch_cdb.changed_cards')}</span></div>
+          <strong>{$_('batch_cdb.preview_summary', {
+            values: { target: String(preview.targetCount), changed: String(preview.changedCount) },
+          })}</strong>
+          {#if preview.changes.length}
+            <ul>
+              {#each preview.changes as { before, after }}
+                <li>
+                  <div class="card-title"><code>{after.code}</code><b>{before.name}</b></div>
+                  {#each editedFields as field}
+                    {#if formatBatchValue(field, before[field]) !== formatBatchValue(field, after[field])}
+                      <div class="field-diff"><span>{$_(`batch_cdb.fields.${field}`)}</span><div><del>{formatBatchValue(field, before[field])}</del><span>→</span><ins>{formatBatchValue(field, after[field])}</ins></div></div>
+                    {/if}
+                  {/each}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if !preview.changedCount}<p>{$_('batch_cdb.no_changes')}</p>{/if}
+          {#if preview.changedCount > preview.changes.length}<p>{$_('batch_cdb.sample_hint', { values: { count: String(preview.changes.length) } })}</p>{/if}
+        </div>
+      {:else}
+        <div class="preview-empty"><span>↔</span><p>{$_('batch_cdb.preview_empty')}</p><small>{$_('batch_cdb.preview_hint')}</small></div>
+      {/if}
+    {/if}
+
+    {#snippet footer()}
+      {#if mobileStep !== 'target'}
+        <button
+          type="button"
+          class="secondary-action mobile-footer-btn"
+          disabled={isRunning}
+          onclick={() => void goToMobileStep(mobileStep === 'preview' ? 'fields' : 'target')}
+        >
+          {$_('mobile.prev_step')}
+        </button>
+      {/if}
+      {#if mobileStep !== 'preview'}
+        <button
+          type="button"
+          class="primary-action mobile-footer-btn"
+          disabled={isRunning || (mobileStep === 'target' && !targetCount)}
+          onclick={() => void goToMobileStep(mobileStep === 'target' ? 'fields' : 'preview')}
+        >
+          {$_('mobile.next_step')}
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="primary-action mobile-footer-btn"
+          disabled={isRunning || !preview || preview.changedCount === 0}
+          onclick={() => void applyBatch()}
+        >
+          {$_('batch_cdb.apply')}
+        </button>
+      {/if}
+    {/snippet}
+  </AdaptiveDialog>
+{:else if open}
   <div class="dialog-backdrop" role="presentation">
     <div
       class="batch-dialog"
@@ -598,4 +772,33 @@ import { commitWorkspaceCardDraft } from '#lib/modules/card/workbench/cardDraftW
   .save-hint { margin-right: auto; color: var(--text-secondary); font-size: .74rem; }
   button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
   @media (max-width: 780px) { .dialog-content { grid-template-columns: 1fr; } .preview-column { border-left: 0; border-top: 1px solid var(--border-color); } footer { flex-wrap: wrap; } .save-hint { width: 100%; } .preview-empty { padding: 18px; } }
+
+  .mobile-step-bar {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding: 4px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--control-radius-soft);
+    background: var(--bg-base);
+    margin-bottom: 6px;
+  }
+
+  .step-pill {
+    min-height: 36px;
+    border-radius: var(--control-radius);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .step-pill.active {
+    background: var(--accent-primary);
+    color: var(--text-on-accent);
+  }
+
+  .mobile-footer-btn {
+    flex: 1;
+    min-height: 44px;
+  }
 </style>

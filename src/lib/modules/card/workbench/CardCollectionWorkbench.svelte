@@ -21,6 +21,8 @@
     type CardSurfaceId,
   } from '#lib/modules/card/workbench/surfaceState.svelte.ts';
   import { documentRuntime } from '#lib/platform/appRuntime.ts';
+  import { layoutState } from '#lib/stores/layoutMode.svelte.ts';
+  import { _ } from 'svelte-i18n';
   import {
     getCardExplorerState,
     getCardWorkspaceUi,
@@ -73,6 +75,8 @@
   } | null>(null);
   let extensionSurfaceError = $state('');
   let extensionLoadSequence = 0;
+  let compactExplorerCollapsed = $state(false);
+  const isCompact = $derived(layoutState.mode === 'compact');
 
   onDestroy(() => { metadataApplySequence += 1; });
 
@@ -279,9 +283,33 @@
     class="editor-layout"
     class:focus-mode={focusMode}
     class:explorer-pinned={cardSurfaceState.explorerPinned}
+    class:compact-mode={isCompact}
+    class:compact-collapsed={isCompact && compactExplorerCollapsed}
   >
+    {#if isCompact && compactExplorerCollapsed}
+      <button
+        type="button"
+        class="compact-expand-btn"
+        onclick={() => { compactExplorerCollapsed = false; }}
+        aria-label={$_('mobile.expand_explorer')}
+        title={$_('mobile.expand_explorer')}
+      >
+        ▶
+      </button>
+    {/if}
     <div class="explorer-shell" class:pinned={cardSurfaceState.explorerPinned}>
       <div class="explorer-panel">
+        {#if isCompact && !compactExplorerCollapsed}
+          <button
+            type="button"
+            class="compact-collapse-btn"
+            onclick={() => { compactExplorerCollapsed = true; }}
+            aria-label={$_('mobile.collapse_explorer')}
+            title={$_('mobile.collapse_explorer')}
+          >
+            ◀
+          </button>
+        {/if}
         <CardList />
       </div>
     </div>
@@ -392,5 +420,55 @@
     padding: 2rem;
     color: var(--state-danger-fg);
     text-align: center;
+  }
+
+  .compact-mode .explorer-shell {
+    flex: 0 0 clamp(17rem, 30vw, 23rem);
+    min-width: clamp(17rem, 30vw, 23rem);
+    max-width: clamp(17rem, 30vw, 23rem);
+  }
+
+  .compact-mode .explorer-panel {
+    position: relative;
+    width: 100%;
+  }
+
+  .compact-mode .explorer-panel :global(.list-pane) {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .compact-mode.compact-collapsed .explorer-shell {
+    flex: 0 0 0;
+    min-width: 0;
+    max-width: 0;
+    overflow: hidden;
+  }
+
+  .compact-collapse-btn,
+  .compact-expand-btn {
+    position: absolute;
+    top: 8px;
+    z-index: 30;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--control-radius);
+    background: var(--bg-surface-active);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+  }
+
+  .compact-collapse-btn {
+    right: 6px;
+  }
+
+  .compact-expand-btn {
+    left: 6px;
   }
 </style>

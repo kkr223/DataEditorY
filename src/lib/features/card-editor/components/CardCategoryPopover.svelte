@@ -1,5 +1,7 @@
 <script lang="ts">
   import { _ } from 'svelte-i18n';
+  import { layoutState } from '#lib/stores/layoutMode.svelte.ts';
+  import BottomSheet from '#lib/features/mobile/components/BottomSheet.svelte';
 
   type CategoryOption = {
     bit: number;
@@ -18,8 +20,10 @@
   } = $props();
 
   let isOpen = $state(false);
+  let searchQuery = $state('');
   let popoverEl = $state<HTMLElement | null>(null);
   let hostEl = $state<HTMLElement | null>(null);
+  const isMobile = $derived(layoutState.mode === 'mobile');
 
   const CATEGORY_OPTIONS: CategoryOption[] = [
     { bit: 0x1 },
@@ -115,7 +119,7 @@
   }
 
   $effect(() => {
-    if (isOpen && hostEl && popoverEl) {
+    if (isOpen && !isMobile && hostEl && popoverEl) {
       requestAnimationFrame(() => {
         updatePopoverPosition();
       });
@@ -148,7 +152,35 @@
 </script>
 
 <div class="category-popover-host" bind:this={hostEl}>
-  {#if isOpen}
+  {#if isOpen && isMobile}
+    <BottomSheet open={true} {title} detents="half" onClose={closePopover}>
+      <div class="mobile-category-search">
+        <input
+          type="search"
+          bind:value={searchQuery}
+          placeholder={$_('mobile.search_categories')}
+        />
+      </div>
+      <div class="mobile-category-grid">
+        {#each CATEGORY_OPTIONS.filter((opt) => !searchQuery.trim() || $_('editor.categories.0x' + opt.bit.toString(16)).toLowerCase().includes(searchQuery.trim().toLowerCase())) as option (option.bit)}
+          <label class="mobile-category-option">
+            <input
+              type="checkbox"
+              checked={hasCategory(option.bit)}
+              onchange={() => toggleCategory(option.bit)}
+            />
+            <span>{$_('editor.categories.0x' + option.bit.toString(16))}</span>
+          </label>
+        {/each}
+      </div>
+      {#snippet footer()}
+        <span class="mobile-category-count">{$_('mobile.selected_count', { values: { count: selectedCount } })}</span>
+        <button type="button" class="mobile-category-done" onclick={closePopover}>
+          {$_('mobile.done')}
+        </button>
+      {/snippet}
+    </BottomSheet>
+  {:else if isOpen}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="category-popover"
@@ -303,5 +335,55 @@
     .category-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+  }
+
+  .mobile-category-search {
+    margin-bottom: 10px;
+  }
+
+  .mobile-category-search input {
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    font-size: var(--text-base);
+  }
+
+  .mobile-category-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .mobile-category-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--control-radius);
+    background: var(--bg-base);
+    color: var(--text-primary);
+    font-size: var(--text-sm);
+  }
+
+  .mobile-category-option input {
+    width: auto;
+    accent-color: var(--accent-primary);
+  }
+
+  .mobile-category-count {
+    flex: 1;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+
+  .mobile-category-done {
+    min-height: 44px;
+    padding: 0 20px;
+    border-radius: var(--control-radius);
+    background: var(--accent-primary);
+    color: var(--text-on-accent);
+    font-weight: 600;
   }
 </style>

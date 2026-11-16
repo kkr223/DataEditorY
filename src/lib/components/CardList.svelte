@@ -16,9 +16,11 @@
     setSingleSelectedCard,
     toggleCardSelection
   } from '#lib/stores/editor.svelte.ts';
-  import { getCardTypeKey, RACE_OPTIONS } from '#lib/domain/card/taxonomy.ts';
+  import { getCardTypeKey } from '#lib/domain/card/taxonomy.ts';
   import { CARD_LIST_PAGE_SIZE } from '#lib/features/card-editor/controller.ts';
-  import { SUBTYPE_MAP, TYPE_MAP } from '#lib/domain/card/taxonomy.ts';
+  import { buildActiveFilterChips, getCardTypeTone, hasActiveSearchFilters } from '#lib/features/card-editor/cardListHelpers.ts';
+  import CardFilterChips from '#lib/features/card-editor/components/CardFilterChips.svelte';
+  import CardFilterForm from '#lib/features/card-editor/components/CardFilterForm.svelte';
   import { APP_SHORTCUT_EVENT, dispatchAppShortcut } from '#lib/utils/shortcuts.ts';
   import { disableAutofill } from '#lib/actions/disableAutofill.ts';
   import { appSettingsState } from '#lib/stores/appSettings.svelte.ts';
@@ -27,12 +29,6 @@
   const PAGE_SIZE = CARD_LIST_PAGE_SIZE;
   const VIRTUAL_ROW_HEIGHT = 30;
   const VIRTUAL_BUFFER_ROWS = 8;
-  const RACE_FILTER_OPTIONS = RACE_OPTIONS
-    .filter((option) => option.value !== 0 && option.key)
-    .map((option) => ({
-      value: option.key!.replace('search.races.', ''),
-      key: option.key!,
-    }));
 
   let pageCards = $derived(getAllCards());
   let totalCards = $derived(getTotalCards());
@@ -50,57 +46,10 @@
   let virtualTopSpacerHeight = $derived(virtualStartIndex * VIRTUAL_ROW_HEIGHT);
   let virtualBottomSpacerHeight = $derived(Math.max(0, (pageCards.length - virtualEndIndex) * VIRTUAL_ROW_HEIGHT));
 
-  let hasActiveFilters = $derived(
-    editorState.appliedFilters.name !== '' ||
-    editorState.appliedFilters.id !== '' ||
-    editorState.appliedFilters.desc !== '' ||
-    editorState.appliedFilters.nameOrDesc !== '' ||
-    editorState.appliedFilters.imageFolderPath !== '' ||
-    editorState.appliedFilters.deckText !== '' ||
-    editorState.appliedFilters.rule !== '' ||
-    editorState.appliedFilters.atkMin !== '' ||
-    editorState.appliedFilters.atkMax !== '' ||
-    editorState.appliedFilters.defMin !== '' ||
-    editorState.appliedFilters.defMax !== '' ||
-    editorState.appliedFilters.type !== '' ||
-    editorState.appliedFilters.subtype !== '' ||
-    editorState.appliedFilters.attribute !== '' ||
-    editorState.appliedFilters.race !== '' ||
-    editorState.appliedFilters.setcode1 !== '' ||
-    editorState.appliedFilters.setcode2 !== '' ||
-    editorState.appliedFilters.setcode3 !== '' ||
-    editorState.appliedFilters.setcode4 !== ''
-  );
+  let hasActiveFilters = $derived(hasActiveSearchFilters(editorState.appliedFilters));
 
   let selectedIdsSet = $derived(new Set(editorState.selectedIds));
-  let activeFilterChips = $derived.by(() => {
-    const filters = editorState.appliedFilters;
-    const chips: Array<{ key: keyof typeof filters; label: string; value: string }> = [];
-    const add = (key: keyof typeof filters, label: string, value: string) => {
-      if (value.trim()) chips.push({ key, label, value: value.trim() });
-    };
-
-    add('nameOrDesc', $_('search.quick_search'), filters.nameOrDesc);
-    add('id', $_('search.id_alias'), filters.id);
-    add('name', $_('search.name'), filters.name);
-    add('desc', $_('search.desc'), filters.desc);
-    add('rule', $_('search.rule'), filters.rule);
-    add('atkMin', `${$_('search.atk')} ≥`, filters.atkMin);
-    add('atkMax', `${$_('search.atk')} ≤`, filters.atkMax);
-    add('defMin', `${$_('search.def')} ≥`, filters.defMin);
-    add('defMax', `${$_('search.def')} ≤`, filters.defMax);
-    add('type', $_('search.type'), filters.type ? $_(`search.types.${filters.type}`) : '');
-    add('subtype', $_('search.subtype'), filters.subtype);
-    add('attribute', $_('search.attribute'), filters.attribute ? $_(`search.attributes.${filters.attribute}`) : '');
-    add('race', $_('search.race'), filters.race ? $_(`search.races.${filters.race}`) : '');
-    add('setcode1', `${$_('search.setcodes')} 1`, filters.setcode1);
-    add('setcode2', `${$_('search.setcodes')} 2`, filters.setcode2);
-    add('setcode3', `${$_('search.setcodes')} 3`, filters.setcode3);
-    add('setcode4', `${$_('search.setcodes')} 4`, filters.setcode4);
-    add('imageFolderPath', $_('search.image_folder'), filters.imageFolderPath);
-    add('deckText', $_('search.deck_text'), filters.deckText ? $_('search.deck_text') : '');
-    return chips;
-  });
+  let activeFilterChips = $derived(buildActiveFilterChips(editorState.appliedFilters, (key) => $_(key)));
 
   function toggleFilter() {
     editorState.isFilterOpen = !editorState.isFilterOpen;
@@ -222,24 +171,6 @@
     });
   }
 
-  function getCardTypeTone(type: number) {
-    if (type & TYPE_MAP.monster) {
-      if (type & SUBTYPE_MAP.link) return 'type-link';
-      if (type & SUBTYPE_MAP.xyz) return 'type-xyz';
-      if (type & SUBTYPE_MAP.synchro) return 'type-synchro';
-      if (type & SUBTYPE_MAP.fusion) return 'type-fusion';
-      if (type & SUBTYPE_MAP.ritual) return 'type-ritual';
-      if (type & SUBTYPE_MAP.pendulum) return 'type-pendulum';
-      if (type & SUBTYPE_MAP.token) return 'type-token';
-      if (type & SUBTYPE_MAP.effect) return 'type-effect';
-      return 'type-monster';
-    }
-
-    if (type & TYPE_MAP.spell) return 'type-spell';
-    if (type & TYPE_MAP.trap) return 'type-trap';
-    return 'type-default';
-  }
-
   let searchInput: HTMLInputElement | null = null;
 
   onMount(() => {
@@ -313,206 +244,22 @@
       </button>
     </div>
 
-    {#if activeFilterChips.length > 0}
-      <div class="active-filter-chips" aria-label={$_('search.active_filters')}>
-        {#each activeFilterChips as chip}
-          <button
-            type="button"
-            class="filter-chip"
-            title={`${chip.label}: ${chip.value}`}
-            onclick={() => void clearFilterChip(chip.key)}
-          >
-            <span class="filter-chip-label">{chip.label}</span>
-            <strong>{chip.value}</strong>
-            <span class="filter-chip-close" aria-hidden="true">×</span>
-          </button>
-        {/each}
-      </div>
-    {/if}
+    <CardFilterChips
+      chips={activeFilterChips}
+      onClearChip={(key) => void clearFilterChip(key)}
+    />
 
     {#if editorState.isFilterOpen}
     <div class="advanced-filters">
-      <div class="form-row">
-        <div class="form-group">
-          <label for="search-id">{$_('search.id_alias')}</label>
-          <input type="text" id="search-id" bind:value={editorState.searchFilters.id} onkeydown={handleSearchKeydown} />
-        </div>
-        <div class="form-group flex-2">
-          <label for="search-desc">{$_('search.desc')}</label>
-          <input type="text" id="search-desc" bind:value={editorState.searchFilters.desc} onkeydown={handleSearchKeydown} />
-        </div>
-      </div>
-
-      <div class="form-row">
-        <div class="form-group flex-2">
-          <label for="search-rule">{$_('search.rule')}</label>
-          <input
-            type="text"
-            id="search-rule"
-            placeholder={$_('search.rule_placeholder')}
-            bind:value={editorState.searchFilters.rule}
-            class:input-error={editorState.searchError !== ''}
-            oninput={() => clearSearchError()}
-            onkeydown={handleSearchKeydown}
-          />
-          {#if editorState.searchError !== ''}
-            <div class="input-error-bubble" role="alert">{editorState.searchError}</div>
-          {/if}
-        </div>
-      </div>
-
-      <div class="form-row">
-        <div class="form-group">
-          <span class="group-label">{$_('search.atk')}</span>
-          <div class="range-inputs">
-            <input type="text" inputmode="numeric" placeholder={$_('search.atk_min')} bind:value={editorState.searchFilters.atkMin} />
-            <span class="range-sep">~</span>
-            <input type="text" inputmode="numeric" placeholder={$_('search.atk_max')} bind:value={editorState.searchFilters.atkMax} />
-          </div>
-        </div>
-        <div class="form-group">
-          <span class="group-label">{$_('search.def')}</span>
-          <div class="range-inputs">
-            <input type="text" inputmode="numeric" placeholder={$_('search.def_min')} bind:value={editorState.searchFilters.defMin} />
-            <span class="range-sep">~</span>
-            <input type="text" inputmode="numeric" placeholder={$_('search.def_max')} bind:value={editorState.searchFilters.defMax} />
-          </div>
-        </div>
-      </div>
-
-      <div class="form-row">
-        <div class="form-group">
-          <label for="search-type">{$_('search.type')}</label>
-          <select id="search-type" bind:value={editorState.searchFilters.type} onchange={() => { editorState.searchFilters.subtype = ''; }}>
-            <option value="">{$_('search.na')}</option>
-            <option value="monster">{$_('search.types.monster')}</option>
-            <option value="spell">{$_('search.types.spell')}</option>
-            <option value="trap">{$_('search.types.trap')}</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="search-subtype">{$_('search.subtype')}</label>
-          <select id="search-subtype" bind:value={editorState.searchFilters.subtype}>
-            <option value="">{$_('search.na')}</option>
-            {#if editorState.searchFilters.type === 'monster'}
-              <option value="normal">{$_('search.subtypes_monster.normal')}</option>
-              <option value="effect">{$_('search.subtypes_monster.effect')}</option>
-              <option value="ritual">{$_('search.subtypes_monster.ritual')}</option>
-              <option value="fusion">{$_('search.subtypes_monster.fusion')}</option>
-              <option value="synchro">{$_('search.subtypes_monster.synchro')}</option>
-              <option value="xyz">{$_('search.subtypes_monster.xyz')}</option>
-              <option value="pendulum">{$_('search.subtypes_monster.pendulum')}</option>
-              <option value="link">{$_('search.subtypes_monster.link')}</option>
-              <option value="spirit">{$_('search.subtypes_monster.spirit')}</option>
-              <option value="union">{$_('search.subtypes_monster.union')}</option>
-              <option value="gemini">{$_('search.subtypes_monster.gemini')}</option>
-              <option value="tuner">{$_('search.subtypes_monster.tuner')}</option>
-              <option value="flip">{$_('search.subtypes_monster.flip')}</option>
-              <option value="toon">{$_('search.subtypes_monster.toon')}</option>
-              <option value="token">{$_('search.subtypes_monster.token')}</option>
-              <option value="spssummon">{$_('search.subtypes_monster.spssummon')}</option>
-            {:else if editorState.searchFilters.type === 'spell'}
-              <option value="normal">{$_('search.subtypes_spell.normal')}</option>
-              <option value="quickplay">{$_('search.subtypes_spell.quickplay')}</option>
-              <option value="continuous_spell">{$_('search.subtypes_spell.continuous')}</option>
-              <option value="equip">{$_('search.subtypes_spell.equip')}</option>
-              <option value="field">{$_('search.subtypes_spell.field')}</option>
-              <option value="ritual_spell">{$_('search.subtypes_spell.ritual')}</option>
-            {:else if editorState.searchFilters.type === 'trap'}
-              <option value="normal">{$_('search.subtypes_trap.normal')}</option>
-              <option value="continuous_trap">{$_('search.subtypes_trap.continuous')}</option>
-              <option value="counter">{$_('search.subtypes_trap.counter')}</option>
-            {/if}
-          </select>
-        </div>
-      </div>
-
-      <div class="form-row">
-        <div class="form-group">
-          <label for="search-attribute">{$_('search.attribute')}</label>
-          <select id="search-attribute" bind:value={editorState.searchFilters.attribute}>
-            <option value="">{$_('search.na')}</option>
-            <option value="light">{$_('search.attributes.light')}</option>
-            <option value="dark">{$_('search.attributes.dark')}</option>
-            <option value="water">{$_('search.attributes.water')}</option>
-            <option value="fire">{$_('search.attributes.fire')}</option>
-            <option value="earth">{$_('search.attributes.earth')}</option>
-            <option value="wind">{$_('search.attributes.wind')}</option>
-            <option value="divine">{$_('search.attributes.divine')}</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="search-race">{$_('search.race')}</label>
-          <select id="search-race" bind:value={editorState.searchFilters.race}>
-            <option value="">{$_('search.na')}</option>
-            {#each RACE_FILTER_OPTIONS as r}
-              <option value={r.value}>{$_(r.key)}</option>
-            {/each}
-          </select>
-        </div>
-      </div>
-      <div class="form-group">
-        <span class="group-label">{$_('search.setcodes')}</span>
-        <div class="setcode-search-grid">
-          {#each Array.from({ length: 4 }, (_, i) => i) as idx}
-            <div class="setcode-search-input">
-              <span class="setcode-prefix">0x</span>
-              <input
-                type="text"
-                value={
-                  idx === 0 ? editorState.searchFilters.setcode1 :
-                  idx === 1 ? editorState.searchFilters.setcode2 :
-                  idx === 2 ? editorState.searchFilters.setcode3 :
-                  editorState.searchFilters.setcode4
-                }
-                oninput={(event) => {
-                  const value = (event.target as HTMLInputElement).value;
-                  if (idx === 0) editorState.searchFilters.setcode1 = value;
-                  else if (idx === 1) editorState.searchFilters.setcode2 = value;
-                  else if (idx === 2) editorState.searchFilters.setcode3 = value;
-                  else editorState.searchFilters.setcode4 = value;
-                }}
-                maxlength="4"
-                placeholder="0000"
-              />
-            </div>
-          {/each}
-        </div>
-      </div>
-      <div class="form-row">
-        <div class="form-group flex-2">
-          <label for="search-image-folder">{$_('search.image_folder')}</label>
-          <div class="source-input-row">
-            <input
-              type="text"
-              id="search-image-folder"
-              bind:value={editorState.searchFilters.imageFolderPath}
-              placeholder={$_('search.image_folder_placeholder')}
-            />
-            <button class="btn-secondary source-picker" type="button" onclick={() => void pickImageFolder()}>
-              {$_('search.pick_folder')}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div class="form-row">
-        <div class="form-group flex-2">
-          <label for="search-deck-text">{$_('search.deck_text')}</label>
-          <div class="source-textarea-actions">
-            <textarea
-              id="search-deck-text"
-              rows="5"
-              bind:value={editorState.searchFilters.deckText}
-              placeholder={$_('search.deck_text_placeholder')}
-            ></textarea>
-            <button class="btn-secondary source-picker" type="button" onclick={() => void importDeckText()}>
-              {$_('search.import_ydk')}
-            </button>
-          </div>
-        </div>
-      </div>
-
+      <CardFilterForm
+        bind:filters={editorState.searchFilters}
+        searchError={editorState.searchError}
+        showImageFolder={host.capabilities.directoryPicker}
+        onClearError={clearSearchError}
+        onKeydown={handleSearchKeydown}
+        onPickImageFolder={pickImageFolder}
+        onImportDeckText={importDeckText}
+      />
       <div class="filter-actions">
         <button class="btn-secondary" onclick={closeFilter}>{$_('search.collapse')}</button>
       </div>
@@ -602,47 +349,7 @@
   .search-input-wrapper { flex: 1; }
   .search-input-wrapper input { width: 100%; margin: 0; padding: 4px 8px; border: 1px solid var(--border-color); border-radius: var(--control-radius); background: var(--bg-base); color: var(--text-primary); }
   .search-input-wrapper input:focus { border-color: var(--accent-primary); outline: none; }
-  .active-filter-chips {
-    display: flex;
-    gap: 6px;
-    overflow-x: auto;
-    padding: 0 var(--spacing-md) var(--spacing-xs);
-    scrollbar-width: thin;
-  }
-  .filter-chip {
-    max-width: 18rem;
-    flex: 0 0 auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.22rem 0.36rem 0.22rem 0.5rem;
-    border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, var(--border-color));
-    border-radius: var(--control-radius-pill);
-    background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-surface-active));
-    color: var(--text-secondary);
-    font-size: var(--text-2xs);
-    line-height: 1;
-  }
-  .filter-chip-label {
-    flex: 0 0 auto;
-    white-space: nowrap;
-  }
-  .filter-chip-label::after {
-    content: ':';
-    opacity: 0.7;
-  }
-  .filter-chip strong {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--text-primary);
-  }
-  .filter-chip-close {
-    flex: 0 0 auto;
-    opacity: 0.75;
-  }
-  
+
   .advanced-filters {
     position: absolute;
     top: calc(100% - 1px);
@@ -660,30 +367,8 @@
   .results-stats { padding: var(--spacing-xs) var(--spacing-md); background-color: var(--bg-surface-active); border-top: 1px solid var(--border-color); }
   .badge { background: var(--bg-surface-active); color: var(--text-secondary); padding: 2px 8px; border-radius: var(--control-radius-pill); font-size: var(--text-sm); font-weight: 500; }
 
-  /* Form */
-  .form-group { margin-bottom: var(--spacing-sm); display: flex; flex-direction: column; gap: 4px; }
-  .form-row { display: flex; gap: var(--spacing-sm); }
-  .form-row .form-group { flex: 1; }
-  .flex-2 { flex: 2 !important; }
-  label, .group-label { font-size: var(--text-base); color: var(--text-secondary); font-weight: 600; }
-  input, select { width: 100%; background-color: var(--bg-base); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: var(--control-radius); padding: 0.3rem 0.55rem; font-size: var(--text-base); transition: all 0.2s; }
-  textarea { width: 100%; min-height: 6.5rem; resize: vertical; background-color: var(--bg-base); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: var(--control-radius); padding: 0.45rem 0.55rem; font-size: var(--text-base); transition: all 0.2s; }
-  input:focus, select:focus { border-color: var(--accent-primary); box-shadow: var(--focus-ring); outline: none; }
-  textarea:focus { border-color: var(--accent-primary); box-shadow: var(--focus-ring); outline: none; }
-  .input-error { border-color: var(--state-danger-fg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--state-danger-fg) 20%, transparent); }
-  .source-input-row { display: flex; gap: var(--spacing-sm); }
-  .source-textarea-actions { display: flex; flex-direction: column; gap: var(--spacing-sm); }
-  .source-picker { flex: 0 0 auto; align-self: flex-start; }
-  .input-error-bubble {
-    margin-top: 0.2rem;
-    padding: 0.45rem 0.6rem;
-    border-radius: var(--control-radius);
-    background: var(--state-danger-soft-bg);
-    border: 1px solid var(--state-danger-soft-border);
-    color: var(--state-danger-fg);
-    font-size: var(--text-sm);
-    line-height: 1.35;
-  }
+  input { width: 100%; background-color: var(--bg-base); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: var(--control-radius); padding: 0.3rem 0.55rem; font-size: var(--text-base); transition: all 0.2s; }
+  input:focus { border-color: var(--accent-primary); box-shadow: var(--focus-ring); outline: none; }
 
   /* Buttons */
   button { font-size: var(--text-base); font-weight: 600; padding: 0.38rem 0.7rem; border-radius: var(--control-radius); display: inline-flex; align-items: center; justify-content: center; gap: var(--spacing-sm); transition: all 0.2s; cursor: pointer; border: none; }
@@ -762,50 +447,4 @@
   .page-jump-input { flex: 0 0 auto; width: 3rem !important; height: 1.7rem; text-align: center; font-size: var(--text-sm) !important; padding: 0.1rem 0.2rem !important; }
   .page-jump-input::-webkit-inner-spin-button, .page-jump-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
   .page-go { width: auto !important; min-width: 2.45rem; padding: 0 0.45rem !important; font-size: var(--text-sm); font-weight: 600; white-space: nowrap; }
-
-  /* Range Inputs */
-  .range-inputs { display: flex; align-items: center; gap: 4px; }
-  .range-inputs input { flex: 1; min-width: 0; }
-  .range-inputs input::-webkit-inner-spin-button,
-  .range-inputs input::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
-  }
-  .range-inputs input {
-    -moz-appearance: textfield;
-    appearance: textfield;
-  }
-  .range-sep { color: var(--text-secondary); font-weight: 600; flex-shrink: 0; }
-  .setcode-search-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--spacing-sm); }
-  .setcode-search-input {
-    display: flex;
-    align-items: center;
-    background: var(--bg-base);
-    border: 1px solid var(--border-color);
-    border-radius: var(--control-radius);
-    overflow: hidden;
-  }
-  .setcode-search-input:focus-within {
-    border-color: var(--accent-primary);
-    box-shadow: var(--focus-ring);
-  }
-  .setcode-prefix {
-    padding: 0 0.45rem;
-    color: var(--text-secondary);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    border-right: 1px solid var(--border-color);
-    background: var(--bg-surface);
-  }
-  .setcode-search-input input {
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
-    padding: 0.3rem 0.45rem;
-    font-family: var(--font-mono);
-  }
-  .setcode-search-input input:focus {
-    box-shadow: none;
-  }
-
 </style>

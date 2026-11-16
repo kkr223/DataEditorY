@@ -11,11 +11,12 @@ import { pathExists, revealFile } from '#lib/native/assetApi.ts';
 import { getPicsDir } from '#lib/services/cardImageService.ts';
 import { join } from '#lib/core/path.ts';
 import { documentRuntime } from '#lib/platform/appRuntime.ts';
-import { openContextMenu, updateContextMenu, type ContextMenuItem } from './menu.svelte';
+import { host } from '#lib/platform/host/index.ts';
+import { openMenu, updateContextMenu, type ContextMenuItem, type MenuAnchor } from './menu.svelte';
 import { resolveContextCardIds } from './cardTargets';
 import { cardToolState } from './cardTools.svelte';
 
-export function openCardMenu(event: MouseEvent, clickedId?: number) {
+export function openCardActionMenu(anchor: MenuAnchor, clickedId?: number, title?: string) {
   const tab = get(activeTab);
   if (!tab) return;
   const t = (key: string, count?: number) => String(get(_)(`context_menu.${key}`, { values: { count: String(count ?? 0) } }));
@@ -24,12 +25,12 @@ export function openCardMenu(event: MouseEvent, clickedId?: number) {
   };
   const commit = async () => (await commitWorkspaceCardDraft(tab.id)) && get(activeTab)?.id === tab.id;
   if (clickedId === undefined) {
-    openContextMenu(event, [
+    openMenu(anchor, [
       { id: 'paste', label: t('paste_cards'), disabled: !hasCardClipboard(), action: guard(async () => { if (await commit()) await handlePasteSelection(tab.id); }) }, null,
       { id: 'select-page', label: t('select_page'), disabled: !getAllCards().length, action: guard(async () => { if (await commit()) setSelectedCards(getAllCards().map((card) => card.code), editorState.selectedId); }) },
       { id: 'clear-selection', label: t('clear_selection'), disabled: !editorState.selectedIds.length, action: guard(async () => { if (await commit()) clearSelection(); }) },
       { id: 'clear-filters', label: t('clear_filters'), action: guard(async () => { if (await commit()) await handleReset(); }) },
-    ]);
+    ], title);
     return;
   }
   const ids = resolveContextCardIds(clickedId, editorState.selectedIds);
@@ -40,6 +41,7 @@ export function openCardMenu(event: MouseEvent, clickedId?: number) {
   let imagePath: string | null = null;
   const hasLua = documentRuntime.registry.modules.has('lua');
   const hasMaker = documentRuntime.registry.findWorkbenchContributions('card.workbench', 'surface').some((item) => item.metadata?.surfaceId === 'image');
+  const canReveal = host.capabilities.revealInFileManager;
   const openTool = async (kind: 'batch' | 'showcase') => {
     if (!(await commit())) return;
     let groupId: string | undefined;
@@ -59,15 +61,15 @@ export function openCardMenu(event: MouseEvent, clickedId?: number) {
     ] : [
       ...(hasLua ? [
         { id: 'script', label: t('open_script'), action: guard(() => navigateToCard(tab.id, clickedId, 'script')) },
-        { id: 'reveal-script', label: t('reveal_script'), disabled: !scriptPath, action: () => scriptPath && revealFile(scriptPath) },
+        ...(canReveal ? [{ id: 'reveal-script', label: t('reveal_script'), disabled: !scriptPath, action: () => scriptPath && revealFile(scriptPath) }] : []),
       ] : []),
       ...(hasMaker ? [{ id: 'maker', label: t('open_maker'), action: guard(() => navigateToCard(tab.id, clickedId, 'image')) }] : []),
-      { id: 'reveal-image', label: t('reveal_image'), disabled: !imagePath, action: () => imagePath && revealFile(imagePath) },
+      ...(canReveal ? [{ id: 'reveal-image', label: t('reveal_image'), disabled: !imagePath, action: () => imagePath && revealFile(imagePath) }] : []),
     ]), null,
     { id: 'delete', label: t(multiple ? 'delete_cards' : 'delete_card', ids.length), danger: true, action: guard(() => handleDeleteSelection(tab.id, ids)) },
   ];
-  const token = openContextMenu(event, items());
-  if (multiple) return;
+  const token = openMenu(anchor, items(), title ?? (multiple ? undefined : cards[0]?.name));
+  if (multiple || !canReveal) return;
   void Promise.allSettled([
     ...(hasLua ? [import('#lib/native/scriptApi.ts')
       .then((module) => module.getCardScriptInfo(tab.path, clickedId))
@@ -77,4 +79,22 @@ export function openCardMenu(event: MouseEvent, clickedId?: number) {
       if (await pathExists(path)) imagePath = path;
     })(),
   ]).then(() => { if (get(activeTab)?.id === tab.id) updateContextMenu(token, items()); });
+}
+
+export function openCardMenu(event: MouseEvent, clickedId?: number) {
+  event.preventDefault();
+  event.stopPropagation();
+  const target = event.target instanceof Element ? event.target : null;
+  const owner = target?.closest<HTMLElement>('button, input, textarea, [tabindex="0"], [contenteditable="true"]')
+    ?? document.activeElement as HTMLElement | null;
+  const bounds = owner?.getBoundingClientRect();
+  openCardActionMenu(
+    {
+      kind: 'pointer',
+      x: event.clientX || bounds?.left || 0,
+      y: event.clientY || bounds?.bottom || 0,
+      owner,
+    },
+    clickedId,
+  );
 }

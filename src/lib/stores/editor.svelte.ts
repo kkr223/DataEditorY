@@ -279,6 +279,37 @@ export async function handleSearch(preserveSelection = false, resetPage = false)
   return true;
 }
 
+export const MOBILE_CONTINUOUS_LOAD_LIMIT = 1000;
+
+export async function appendNextPage(): Promise<'loaded' | 'end' | 'limit' | 'error'> {
+  const currentTabId = get(activeTabId);
+  if (!currentTabId) return 'end';
+  if (_allCards.length >= _totalCards) return 'end';
+  if (_allCards.length >= MOBILE_CONTINUOUS_LOAD_LIMIT) return 'limit';
+
+  const nextPage = editorState.currentPage + 1;
+  const filters = { ...editorState.appliedFilters };
+  try {
+    const { cards, total } = await searchCardsPage(filters, nextPage);
+    if (get(activeTabId) !== currentTabId) return 'error';
+    _totalCards = total;
+    if (cards.length === 0) return 'end';
+
+    const existing = new Set(_allCards.map((c) => c.code));
+    const appended = cards.filter((c) => !existing.has(c.code));
+    const nextCards = [..._allCards, ...appended].slice(0, MOBILE_CONTINUOUS_LOAD_LIMIT);
+    setAllCards(nextCards);
+    editorState.currentPage = nextPage;
+    if (nextCards.length >= MOBILE_CONTINUOUS_LOAD_LIMIT && nextCards.length < total) {
+      return 'limit';
+    }
+    return nextCards.length >= total ? 'end' : 'loaded';
+  } catch (err) {
+    console.error('Failed to append next search page:', err);
+    return 'error';
+  }
+}
+
 export function handleReset() {
   const tab = get(activeTabId);
   if (tab) clearSourceFilterCacheForTab(tab);
