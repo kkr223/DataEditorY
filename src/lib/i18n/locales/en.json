@@ -852,7 +852,9 @@
         "sc": "SC",
         "jp": "JP",
         "en": "EN",
-        "en-2020": "TCG (2020)"
+        "en-2020": "TCG (2020)",
+        "en-2020-1st": "TCG (2020 · 1st Edition)",
+        "en-2020-limited": "TCG (2020 · Limited Edition)"
       }
     },
     "delete": "Delete",
