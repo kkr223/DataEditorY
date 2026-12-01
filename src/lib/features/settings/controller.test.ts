@@ -329,3 +329,12 @@ test('card image export size setting defaults to zero, hydrates and tracks edits
   form.cardImageMaxSizeKb = 0;
   expect(validateSettingsForm(form)).toBeNull();
 });
+
+test('hydrateSettingsForm preserves shortcutBindings reference when bindings are unchanged', () => {
+  const form = createSettingsFormState();
+  const values = { ...form, packageIncludePatterns: [], hasSecretKey: false, coverImagePath: null, errorLogPath: '' };
+  hydrateSettingsForm(form, values, { isHydrated: false });
+  const initialBindingsRef = form.shortcutBindings;
+  hydrateSettingsForm(form, values, { isHydrated: true });
+  expect(form.shortcutBindings).toBe(initialBindingsRef);
+});

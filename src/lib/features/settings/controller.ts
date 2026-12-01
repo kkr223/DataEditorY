@@ -93,7 +93,10 @@ export function hydrateSettingsForm(
   form.cardImageMaxSizeKb = values.cardImageMaxSizeKb ?? 0;
   form.scriptSnippets = values.scriptSnippets ?? DEFAULT_SCRIPT_SNIPPETS;
   form.packageIncludePatternsText = formatPackageIncludePatternsText(values.packageIncludePatterns);
-  form.shortcutBindings = normalizeShortcutBindingMap(values.shortcutBindings);
+  const nextShortcutBindings = normalizeShortcutBindingMap(values.shortcutBindings);
+  if (formatShortcutBindings(form.shortcutBindings) !== formatShortcutBindings(nextShortcutBindings)) {
+    form.shortcutBindings = nextShortcutBindings;
+  }
 
   if (!input.isHydrated) {
     form.secretKey = '';

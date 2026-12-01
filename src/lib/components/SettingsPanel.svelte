@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { _ } from 'svelte-i18n';
   import {
     clearWorkspaceLifecycleMetadata,
@@ -79,14 +79,17 @@
     if (appSettingsState.loading || !appSettingsState.loaded) {
       return;
     }
-    // Do not overwrite fields the user is editing when settings are reapplied
-    // (for example after changing the cover image).
-    if (isHydrated && isSettingsFormDirty(form, appSettingsState.values)) {
-      return;
-    }
+    const values = appSettingsState.values;
+    untrack(() => {
+      // Do not overwrite fields the user is editing when settings are reapplied
+      // (for example after changing the cover image).
+      if (isHydrated && isSettingsFormDirty(form, values)) {
+        return;
+      }
 
-    const nextState = hydrateSettingsForm(form, appSettingsState.values, { isHydrated });
-    isHydrated = nextState.isHydrated;
+      const nextState = hydrateSettingsForm(form, values, { isHydrated });
+      isHydrated = nextState.isHydrated;
+    });
   });
 
   $effect(() => {
