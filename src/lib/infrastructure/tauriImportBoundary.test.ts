@@ -25,3 +25,12 @@ test('only the Tauri infrastructure imports @tauri-apps', () => {
     .map((path) => path.replace(join(LIB_ROOT, '..'), 'src'));
   expect(offenders).toEqual([]);
 });
+
+test('platform host adapters do not import #lib/native to avoid recursion', () => {
+  const hostFiles = collectFiles(join(LIB_ROOT, 'platform', 'host'))
+    .filter((path) => !path.endsWith('.test.ts'));
+  const offenders = hostFiles
+    .filter((path) => /from ['"]#lib\/native\//.test(readFileSync(path, 'utf8')))
+    .map((path) => path.replace(join(LIB_ROOT, '..'), 'src'));
+  expect(offenders).toEqual([]);
+});

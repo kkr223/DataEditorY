@@ -2,11 +2,11 @@ import { invokeCommand, tauriBridge } from '#lib/infrastructure/tauri/index.ts';
 import {
   listImageFolderEntries,
   pathExists,
-  readImageFile,
+  readBinaryFile,
   readTextFile,
   writeBinaryFile,
   writeTextFile,
-} from '#lib/native/assetApi.ts';
+} from '#lib/infrastructure/tauri/commands.ts';
 import type {
   HostAdapter,
   HostDragPayload,
@@ -120,7 +120,7 @@ export const tauriHost: HostAdapter = {
   },
 
   fs: {
-    readBinary: (path) => readImageFile(path),
+    readBinary: (path) => readBinaryFile(path),
     readText: (path) => readTextFile(path),
     writeBinary: async (path, data) => { await writeBinaryFile(path, data); },
     writeText: async (path, content) => { await writeTextFile(path, content); },
