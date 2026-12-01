@@ -9,12 +9,31 @@ import type {
 } from './types.ts';
 import { WebFileStore } from './webFiles.ts';
 import { indexedDbFiles } from './webFilePersistence.ts';
+import { safeLocalStorage } from './safeStorage.ts';
 
 const SETTINGS_KEY = 'dataeditory.web.settings';
-const fileStore = new WebFileStore(() => localStorage, indexedDbFiles);
+const fileStore = new WebFileStore(() => safeLocalStorage, indexedDbFiles);
 
-function fileExtensionFilters(options?: HostOpenOptions) {
-  const extensions = options?.filters?.flatMap((filter) => filter.extensions) ?? [];
+const ANDROID_SAFE_EXTENSIONS = new Set([
+  'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'txt', 'json', 'csv', 'pdf', 'zip',
+]);
+
+/**
+ * Android's Storage Access Framework filters `<input type="file" accept="...">`
+ * by MIME type and often grays out custom extensions such as `.cdb`. Omit the
+ * `accept` filter on Android whenever a custom extension is requested.
+ */
+export function resolveFileInputAccept(
+  options?: HostOpenOptions,
+  userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+) {
+  const extensions = (options?.filters?.flatMap((filter) => filter.extensions) ?? [])
+    .map((extension) => extension.replace(/^\.+/, '').trim().toLowerCase())
+    .filter(Boolean);
+  if (extensions.length === 0) return '';
+  if (/android/i.test(userAgent) && extensions.some((ext) => !ANDROID_SAFE_EXTENSIONS.has(ext))) {
+    return '';
+  }
   return extensions.map((extension) => `.${extension}`).join(',');
 }
 
@@ -27,7 +46,7 @@ function pickFiles(options?: HostOpenOptions): Promise<string | string[] | null>
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = options?.multiple === true;
-    const accept = fileExtensionFilters(options);
+    const accept = resolveFileInputAccept(options);
     if (accept) input.accept = accept;
     if (options?.directory) input.setAttribute('webkitdirectory', '');
     input.style.display = 'none';
@@ -149,14 +168,14 @@ export const webHost: HostAdapter = {
   settings: {
     load: async () => {
       try {
-        return JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}');
+        return JSON.parse(safeLocalStorage.getItem(SETTINGS_KEY) ?? '{}');
       } catch {
         return {};
       }
     },
     save: async (request) => {
       const next = { ...(await webHost.settings.load() as Record<string, unknown>), ...(request as Record<string, unknown>) };
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+      safeLocalStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
       return next;
     },
     loadSecretKey: async () => null,
@@ -168,7 +187,7 @@ export const webHost: HostAdapter = {
     load: async (cdbPath) => {
       const id = await fileStore.workspaceId(cdbPath);
       try {
-        const saved = JSON.parse(localStorage.getItem(`dataeditory.web.workspace.${id}`) ?? 'null');
+        const saved = JSON.parse(safeLocalStorage.getItem(`dataeditory.web.workspace.${id}`) ?? 'null');
         return { ...(saved ?? {}), version: 1, cdbPath };
       } catch {
         return { version: 1, cdbPath };
@@ -183,7 +202,7 @@ export const webHost: HostAdapter = {
         updatedAt: new Date().toISOString(),
       };
       const id = await fileStore.workspaceId(cdbPath);
-      localStorage.setItem(`dataeditory.web.workspace.${id}`, JSON.stringify(next));
+      safeLocalStorage.setItem(`dataeditory.web.workspace.${id}`, JSON.stringify(next));
       return next;
     },
   },

@@ -5,10 +5,25 @@ export interface WebFilePersistence {
 
 function openFiles(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('dataeditory.web.files', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('files');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    let dbFactory: IDBFactory | undefined;
+    try {
+      dbFactory = globalThis.indexedDB;
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    if (!dbFactory) {
+      reject(new Error('IndexedDB is unavailable'));
+      return;
+    }
+    try {
+      const request = dbFactory.open('dataeditory.web.files', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('files');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    } catch (error) {
+      reject(error);
+    }
   });
 }
 

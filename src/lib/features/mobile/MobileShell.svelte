@@ -11,6 +11,7 @@
   import { dispatchAppShortcut } from '#lib/utils/shortcuts.ts';
   import { showToast } from '#lib/stores/toast.svelte.ts';
   import { host } from '#lib/platform/host/index.ts';
+  import { safeLocalStorage } from '#lib/platform/host/safeStorage.ts';
   import {
     getCurrentMobileView,
     navigatePop,
@@ -58,9 +59,9 @@
   let isCdbSwitcherOpen = $state(false);
   let hydratedTabId = '';
   let requestedMetadataPath = '';
-  let swipeToSwitch = $state(localStorage.getItem(SWIPE_PREF_KEY) !== '0');
+  let swipeToSwitch = $state(safeLocalStorage.getItem(SWIPE_PREF_KEY) !== '0');
   let rowDensity = $state<'comfortable' | 'compact'>(
-    localStorage.getItem(DENSITY_PREF_KEY) === 'compact' ? 'compact' : 'comfortable',
+    safeLocalStorage.getItem(DENSITY_PREF_KEY) === 'compact' ? 'compact' : 'comfortable',
   );
 
   const currentView = $derived(getCurrentMobileView());
@@ -191,12 +192,12 @@
 
   function setSwipeToSwitch(next: boolean) {
     swipeToSwitch = next;
-    localStorage.setItem(SWIPE_PREF_KEY, next ? '1' : '0');
+    safeLocalStorage.setItem(SWIPE_PREF_KEY, next ? '1' : '0');
   }
 
   function setRowDensity(next: 'comfortable' | 'compact') {
     rowDensity = next;
-    localStorage.setItem(DENSITY_PREF_KEY, next);
+    safeLocalStorage.setItem(DENSITY_PREF_KEY, next);
   }
 </script>
 

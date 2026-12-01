@@ -1,4 +1,5 @@
 import { host } from '#lib/platform/host/index.ts';
+import { safeLocalStorage, safeSessionStorage } from '#lib/platform/host/safeStorage.ts';
 import { basename } from '#lib/core/path.ts';
 import { handleCopySelection, handlePasteSelection, handleDeleteSelection } from '#lib/features/card-editor/selectionActions.ts';
 import { handleCreateAlternateArtwork } from '#lib/features/card-editor/alternateArtwork.ts';
@@ -100,7 +101,7 @@ export function createShellLayoutController() {
   function applyTheme(next: 'dark' | 'light') {
     state.theme = next;
     document.documentElement.setAttribute('data-theme', next);
-    localStorage.setItem('theme', next);
+    safeLocalStorage.setItem('theme', next);
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (meta) meta.content = next === 'light' ? '#f4f7fc' : '#15191f';
   }
@@ -402,7 +403,7 @@ export function createShellLayoutController() {
   }
 
   function setup() {
-    const saved = localStorage.getItem('theme');
+    const saved = safeLocalStorage.getItem('theme');
     if (saved === 'light' || saved === 'dark') {
       applyTheme(saved);
     } else {
@@ -478,13 +479,13 @@ export function createShellLayoutController() {
         error: preloadEvent.payload ?? 'Unknown preload error',
       });
 
-      if (sessionStorage.getItem(PRELOAD_RETRY_KEY) === '1') {
-        sessionStorage.removeItem(PRELOAD_RETRY_KEY);
+      if (safeSessionStorage.getItem(PRELOAD_RETRY_KEY) === '1') {
+        safeSessionStorage.removeItem(PRELOAD_RETRY_KEY);
         showToast('Resource preload failed. Please reopen the current page.', 'error');
         return;
       }
 
-      sessionStorage.setItem(PRELOAD_RETRY_KEY, '1');
+      safeSessionStorage.setItem(PRELOAD_RETRY_KEY, '1');
       window.location.reload();
     };
 
@@ -523,7 +524,7 @@ export function createShellLayoutController() {
     };
 
     const preloadRetryResetTimer = window.setTimeout(() => {
-      sessionStorage.removeItem(PRELOAD_RETRY_KEY);
+      safeSessionStorage.removeItem(PRELOAD_RETRY_KEY);
     }, 8000);
 
     window.addEventListener('keydown', handleGlobalKeydown);
