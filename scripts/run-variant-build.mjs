@@ -34,6 +34,11 @@ function run(command, args, env = {}) {
 
 async function runFrontendBuild(rawVariant) {
   const variant = getBuildVariantConfig(rawVariant);
+  if (variant.key === 'web') {
+    await run('bun', ['run', 'build:lua-intel']);
+    await run('bun', ['x', 'vite', 'build', '--config', 'vite.standalone.config.js']);
+    return;
+  }
   await run('bun', ['run', 'build:web:raw'], {
     APP_VARIANT: variant.key,
     DATAEDITORY_WEB_BUILD: '1',

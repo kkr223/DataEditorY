@@ -25,7 +25,7 @@ const checkedPath = (name) => {
 
 // Validate every deletion before removing anything. Source assets, installed packages,
 // CDB working copies in app data, and exported files under dist/ are outside this list.
-const frontend = mode === 'rust' ? [] : ['.svelte-kit', 'build', 'node_modules/.vite'].map(checkedPath).filter(Boolean);
+const frontend = mode === 'rust' ? [] : ['.svelte-kit', 'build', 'build-standalone', 'node_modules/.vite'].map(checkedPath).filter(Boolean);
 const rust = mode === 'frontend' ? null : checkedPath('src-tauri/target');
 for (const target of [...frontend, ...(rust ? [rust] : [])]) console.log(`${dryRun ? 'Would remove' : 'Cleaning'} ${target}`);
 if (!dryRun) {

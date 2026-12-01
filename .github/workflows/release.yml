@@ -185,3 +185,38 @@ jobs:
         run: |
           $variantLabel = if ("${{ matrix.variant }}" -eq "base") { "Base" } else { "Extra" }
           gh release upload ${{ github.ref_name }} "src-tauri/target/release/DataEditorY-$($variantLabel)-windows-portable.zip" --clobber
+
+  publish-web:
+    needs: prepare-release
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build single-HTML web bundle
+        run: bun run build:web
+
+      - name: Upload single-HTML web bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          asset="build-standalone/DataEditorY-Web-${RELEASE_TAG}.html"
+          cp build-standalone/index.html "$asset"
+          gh release upload "$RELEASE_TAG" "$asset" --clobber
