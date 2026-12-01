@@ -36,6 +36,7 @@ async function runFrontendBuild(rawVariant) {
   const variant = getBuildVariantConfig(rawVariant);
   if (variant.key === 'web') {
     await run('bun', ['run', 'build:lua-intel']);
+    await run('bun', ['x', 'svelte-kit', 'sync']);
     await run('bun', ['x', 'vite', 'build', '--config', 'vite.standalone.config.js']);
     return;
   }
