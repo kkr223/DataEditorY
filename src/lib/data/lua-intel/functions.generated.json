@@ -1465,6 +1465,47 @@
     "category": "Typed Definitions"
   },
   {
+    "name": "Card.GetCardType",
+    "namespace": "Card",
+    "shortName": "GetCardType",
+    "signature": "Card.GetCardType(c)",
+    "returnType": "integer",
+    "parameters": [
+      "Card c"
+    ],
+    "description": "返回c的卡片类型",
+    "raw": "function Card.GetCardType(c) end",
+    "category": "Typed Definitions"
+  },
+  {
+    "name": "Card.IsCardType",
+    "namespace": "Card",
+    "shortName": "IsCardType",
+    "signature": "Card.IsCardType(c, type)",
+    "returnType": "boolean",
+    "parameters": [
+      "Card c",
+      "integer type"
+    ],
+    "description": "检查c是否包含type之中任何卡片类型",
+    "raw": "function Card.IsCardType(c, type) end",
+    "category": "Typed Definitions"
+  },
+  {
+    "name": "Card.IsAllCardTypes",
+    "namespace": "Card",
+    "shortName": "IsAllCardTypes",
+    "signature": "Card.IsAllCardTypes(c, type)",
+    "returnType": "boolean",
+    "parameters": [
+      "Card c",
+      "integer type"
+    ],
+    "description": "检查c是否包含type之中全部卡片类型",
+    "raw": "function Card.IsAllCardTypes(c, type) end",
+    "category": "Typed Definitions"
+  },
+  {
     "name": "Card.IsFusionType",
     "namespace": "Card",
     "shortName": "IsFusionType",
@@ -11512,13 +11553,13 @@
     "name": "aux.AddBanishRedirect",
     "namespace": "aux",
     "shortName": "AddBanishRedirect",
-    "signature": "aux.AddBanishRedirect(Card c[, function condition])",
+    "signature": "aux.AddBanishRedirect(Card c)",
     "returnType": "void",
     "parameters": [
-      "Card c[, function condition]"
+      "Card c"
     ],
     "description": "为卡片 c 注册表侧表示的这张卡从场上离开的场合除外\n随风旅鸟②效果的效果注册",
-    "raw": "void aux.AddBanishRedirect(Card c[, function condition])",
+    "raw": "void aux.AddBanishRedirect(Card c)",
     "category": "aux"
   },
   {
@@ -11532,47 +11573,6 @@
     ],
     "description": "返回c位置变化之前在场上叠放的卡片数量",
     "raw": "function Card.GetPreviousOverlayCountOnField(c) end",
-    "category": "Typed Definitions"
-  },
-  {
-    "name": "Card.GetCardType",
-    "namespace": "Card",
-    "shortName": "GetCardType",
-    "signature": "Card.GetCardType(c)",
-    "returnType": "integer",
-    "parameters": [
-      "Card c"
-    ],
-    "description": "返回c的卡片类型",
-    "raw": "function Card.GetCardType(c) end",
-    "category": "Typed Definitions"
-  },
-  {
-    "name": "Card.IsCardType",
-    "namespace": "Card",
-    "shortName": "IsCardType",
-    "signature": "Card.IsCardType(c, type)",
-    "returnType": "boolean",
-    "parameters": [
-      "Card c",
-      "integer type"
-    ],
-    "description": "检查c是否包含type之中任何卡片类型",
-    "raw": "function Card.IsCardType(c, type) end",
-    "category": "Typed Definitions"
-  },
-  {
-    "name": "Card.IsAllCardTypes",
-    "namespace": "Card",
-    "shortName": "IsAllCardTypes",
-    "signature": "Card.IsAllCardTypes(c, type)",
-    "returnType": "boolean",
-    "parameters": [
-      "Card c",
-      "integer type"
-    ],
-    "description": "检查c是否包含type之中全部卡片类型",
-    "raw": "function Card.IsAllCardTypes(c, type) end",
     "category": "Typed Definitions"
   },
   {
