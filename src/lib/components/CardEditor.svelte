@@ -482,6 +482,12 @@
   }
 
   async function runSearchFromDraft() {
+    if (!$isDbLoaded) return;
+    if (originalCardCode === null) {
+      // A blank/new draft used as a DEX-style search query should not stay dirty
+      // and block subsequent card selection or buttons with a missing-passcode error.
+      lastLoadedCardSnapshot = createCardSnapshot(draftCard);
+    }
     await handleSearchFromDraft({
       isDbLoaded: $isDbLoaded,
       draftCard,

@@ -170,7 +170,8 @@ export function isDraftDirty(input: {
 }) {
   const currentSnapshot = input.snapshot ?? createCardSnapshot(input.draftCard);
   if (input.originalCardCode === null) {
-    return currentSnapshot !== createCardSnapshot(createEmptyCard());
+    const baseline = input.lastLoadedCardSnapshot || createCardSnapshot(createEmptyCard());
+    return currentSnapshot !== baseline;
   }
 
   return currentSnapshot !== input.lastLoadedCardSnapshot;

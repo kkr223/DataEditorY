@@ -233,5 +233,24 @@ describe('lua semantic document', () => {
     expect(hoverInfo?.kind).toBe('catalog-function');
     expect(hoverInfo?.kind === 'catalog-function' ? hoverInfo.item.name : '').toBe('Group.GetFirst');
   });
+
+  test('infers types for non-local variable assignments such as sg=g:SelectSubGroup(...)', () => {
+    const source = [
+      'function s.spctg(e,tp,eg,ep,ev,re,r,rp,chk,c)',
+      '  local g=Duel.GetMatchingGroup(s.rlcheck,tp,LOCATION_ONFIELD+LOCATION_HAND,0,e:GetHandler(),tp)',
+      '  sg=g:SelectSubGroup(tp,s.gcheck,true,2,2,tp)',
+      '  if sg then',
+      '    sg:KeepAlive()',
+      '  end',
+      'end',
+      '',
+    ].join('\n');
+
+    const document = getLuaSemanticDocument(createModel(source, 10), luaCatalog);
+    const hoverInfo = getHoverInfoAt(document, { lineNumber: 5, column: 10 });
+
+    expect(hoverInfo?.kind).toBe('catalog-function');
+    expect(hoverInfo?.kind === 'catalog-function' ? hoverInfo.item.name : '').toBe('Group.KeepAlive');
+  });
 });
 
