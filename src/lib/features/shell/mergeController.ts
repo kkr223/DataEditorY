@@ -28,6 +28,20 @@ function t(key: string, options?: Record<string, unknown>) {
   return String(get(_)(key, options as never));
 }
 
+function formatMergeErrorToast(baseMessage: string, error: unknown) {
+  const raw = error instanceof Error
+    ? error.message
+    : typeof error === 'string'
+      ? error
+      : '';
+  const detail = raw.trim().replace(/\s+/g, ' ');
+  if (!detail) {
+    return baseMessage;
+  }
+  const clipped = detail.length > 180 ? `${detail.slice(0, 177)}...` : detail;
+  return `${baseMessage}: ${clipped}`;
+}
+
 type MergeDialogState = {
   mergeSources: MergeSourceItem[];
   mergeIncludeImages: boolean;
@@ -155,7 +169,7 @@ export function createMergeController(
         error,
         extra: { directoryPath: selected },
       });
-      showToast(t('editor.merge_cdb_collect_failed'), 'error');
+      showToast(formatMergeErrorToast(t('editor.merge_cdb_collect_failed'), error), 'error', 5000);
     } finally {
       state.isCollectingMergeSources = false;
     }
@@ -242,7 +256,7 @@ export function createMergeController(
           includeScripts: state.mergeIncludeScripts,
         },
       });
-      showToast(t('editor.merge_cdb_analyze_failed'), 'error');
+      showToast(formatMergeErrorToast(t('editor.merge_cdb_analyze_failed'), error), 'error', 5000);
     } finally {
       state.isAnalyzingMerge = false;
     }
@@ -282,33 +296,15 @@ export function createMergeController(
       enqueueBackgroundTask({
         task: 'merge',
         run: async () => {
+          let result: { outputPath: string };
           try {
-            const result = await startTask({
+            result = await startTask({
               kind: 'merge.execute',
               sourcePaths,
               outputPath,
               includeImages,
               includeScripts,
             }) as { outputPath: string };
-            await appendWorkspaceTaskHistoryForPath(result.outputPath, {
-              kind: 'merge.execute',
-              label: 'CDB merge',
-              summary: {
-                sourcePaths,
-                includeImages,
-                includeScripts,
-              },
-            });
-            if (!isNewOutputPath(result.outputPath, tabsState.current.map((tab) => tab.path))) {
-              showToast(t('editor.background_merge_completed'), 'success', 4200);
-              return;
-            }
-
-            const openedId = await openCdbPath(result.outputPath);
-            if (openedId) {
-              activateWorkspaceDocument(openedId);
-            }
-            showToast(t('editor.background_merge_completed'), 'success', 4200);
           } catch (error) {
             console.error('Failed to merge cdb', error);
             void writeErrorLog({
@@ -321,8 +317,38 @@ export function createMergeController(
                 mergeIncludeScripts: includeScripts,
               },
             });
-            showToast(t('editor.background_merge_failed'), 'error', 4200);
+            showToast(formatMergeErrorToast(t('editor.background_merge_failed'), error), 'error', 5600);
+            return;
           }
+
+          try {
+            await appendWorkspaceTaskHistoryForPath(result.outputPath, {
+              kind: 'merge.execute',
+              label: 'CDB merge',
+              summary: {
+                sourcePaths,
+                includeImages,
+                includeScripts,
+              },
+            });
+          } catch (error) {
+            console.warn('Failed to append merge task history', error);
+          }
+
+          if (!isNewOutputPath(result.outputPath, tabsState.current.map((tab) => tab.path))) {
+            showToast(t('editor.background_merge_completed'), 'success', 4200);
+            return;
+          }
+
+          try {
+            const openedId = await openCdbPath(result.outputPath);
+            if (openedId) {
+              activateWorkspaceDocument(openedId);
+            }
+          } catch (error) {
+            console.warn('Merged CDB succeeded but failed to open output automatically', error);
+          }
+          showToast(t('editor.background_merge_completed'), 'success', 4200);
         },
       });
     } finally {

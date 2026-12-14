@@ -1,8 +1,10 @@
 use rand::RngCore;
 use std::{
     collections::{HashMap, HashSet},
-    fs,
-    path::{Path, PathBuf},
+    fs, io,
+    path::{Component, Path, PathBuf},
+    thread,
+    time::Duration,
 };
 
 use crate::services::assets::{
@@ -87,6 +89,104 @@ fn build_stage_dir(output_path: &Path, label: &str) -> Result<PathBuf, String> {
         ".__dataeditory-{label}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
         nonce[0], nonce[1], nonce[2], nonce[3], nonce[4], nonce[5], nonce[6], nonce[7]
     )))
+}
+
+struct StageDirGuard(Option<PathBuf>);
+
+impl StageDirGuard {
+    fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+
+    fn cleanup(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+impl Drop for StageDirGuard {
+    fn drop(&mut self) {
+        self.cleanup();
+    }
+}
+
+fn is_transient_rename_error(err: &io::Error) -> bool {
+    if err.kind() == io::ErrorKind::PermissionDenied {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        // ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33)
+        if matches!(err.raw_os_error(), Some(5 | 32 | 33)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Renames a file or directory with short backoff retries for transient
+/// Windows antivirus / Explorer / Search Indexer lock errors.
+fn rename_with_retry(from: &Path, to: &Path) -> Result<(), String> {
+    const DELAYS_MS: [u64; 8] = [50, 100, 150, 200, 250, 300, 400, 500];
+    let mut last_err = match fs::rename(from, to) {
+        Ok(()) => return Ok(()),
+        Err(err) => err,
+    };
+
+    for delay_ms in DELAYS_MS {
+        if !is_transient_rename_error(&last_err) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(delay_ms));
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(err) => last_err = err,
+        }
+    }
+
+    Err(format!(
+        "Failed to move {} to {}: {}",
+        from.display(),
+        to.display(),
+        last_err
+    ))
+}
+
+fn component_eq(a: &Component<'_>, b: &Component<'_>) -> bool {
+    #[cfg(windows)]
+    {
+        a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
+fn paths_equal(a: &Path, b: &Path) -> bool {
+    let mut a_iter = a.components();
+    let mut b_iter = b.components();
+    loop {
+        match (a_iter.next(), b_iter.next()) {
+            (Some(ac), Some(bc)) if component_eq(&ac, &bc) => continue,
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+fn path_is_same_or_inside(path: &Path, base: &Path) -> bool {
+    let mut path_iter = path.components();
+    for base_comp in base.components() {
+        let Some(path_comp) = path_iter.next() else {
+            return false;
+        };
+        if !component_eq(&path_comp, &base_comp) {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_cdb_file(path: &Path) -> bool {
@@ -310,8 +410,23 @@ fn resolve_output_layout(request: &ExecuteCdbMergeRequest) -> Result<(PathBuf, P
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .unwrap_or("merged");
+        let normalized_cdb_name = normalize_output_cdb_name(&chosen_path);
+
+        // If the user explicitly selected an existing `<name>/<name>.cdb` to
+        // overwrite it, keep `<name>/` instead of nesting `<name>/<name>/`.
+        let parent_matches_stem = parent
+            .file_name()
+            .and_then(|value| value.to_str())
+            .map(|value| value.eq_ignore_ascii_case(folder_name))
+            .unwrap_or(false);
+        if chosen_path.exists() && parent_matches_stem {
+            let output_dir = parent.to_path_buf();
+            let output_cdb_path = output_dir.join(normalized_cdb_name);
+            return Ok((output_dir, output_cdb_path));
+        }
+
         let output_dir = parent.join(folder_name);
-        let output_cdb_path = output_dir.join(normalize_output_cdb_name(&chosen_path));
+        let output_cdb_path = output_dir.join(normalized_cdb_name);
         return Ok((output_dir, output_cdb_path));
     }
     if request.output_dir.trim().is_empty() {
@@ -341,23 +456,72 @@ fn normalize_for_compare(path: &Path) -> PathBuf {
     }
 }
 
-fn validate_output_dir(output_dir: &Path, sources: &[MergeSourceContext]) -> Result<(), String> {
+fn validate_output_dir(
+    output_dir: &Path,
+    output_cdb_path: &Path,
+    sources: &[MergeSourceContext],
+    include_images: bool,
+    include_scripts: bool,
+) -> Result<(), String> {
     let normalized_output_dir = normalize_for_compare(output_dir);
+    let normalized_output_cdb = normalize_for_compare(output_cdb_path);
+    let normalized_output_pics = normalized_output_dir.join("pics");
+    let normalized_output_script = normalized_output_dir.join("script");
+
     for source in sources {
-        let normalized_source_dir = source
-            .dir
-            .canonicalize()
-            .unwrap_or_else(|_| source.dir.clone());
-        if normalized_output_dir == normalized_source_dir
-            || normalized_output_dir.starts_with(&normalized_source_dir)
+        let normalized_source_dir = normalize_for_compare(&source.dir);
+        let normalized_source_cdb = normalize_for_compare(Path::new(&source.path));
+
+        if paths_equal(&normalized_output_cdb, &normalized_source_cdb) {
+            return Err(format!(
+                "Output CDB cannot overwrite a source CDB: {}",
+                source.path
+            ));
+        }
+
+        if paths_equal(&normalized_output_dir, &normalized_source_dir) {
+            return Err(format!(
+                "Output folder cannot be the same as a source project folder: {}",
+                source.dir.to_string_lossy()
+            ));
+        }
+
+        let source_pics = normalized_source_dir.join("pics");
+        let source_script = normalized_source_dir.join("script");
+        if path_is_same_or_inside(&normalized_output_dir, &source_pics)
+            || path_is_same_or_inside(&normalized_output_dir, &source_script)
         {
             return Err(format!(
-                "Output folder cannot be the same as or inside a source project folder: {}",
+                "Output folder cannot overlap a source asset folder (pics/script): {}",
+                source.dir.to_string_lossy()
+            ));
+        }
+
+        if (include_images && path_is_same_or_inside(&normalized_source_dir, &normalized_output_pics))
+            || (include_scripts
+                && path_is_same_or_inside(&normalized_source_dir, &normalized_output_script))
+        {
+            return Err(format!(
+                "Output asset folder (pics/script) would overwrite source project folder: {}",
                 source.dir.to_string_lossy()
             ));
         }
     }
     Ok(())
+}
+
+fn is_skippable_scan_dir(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|value| value.to_str())
+        .map(|name| name.starts_with('.'))
+        .unwrap_or(false)
+}
+
+fn is_internal_temp_cdb(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|value| value.to_str())
+        .map(|name| name.starts_with(".__dataeditory-"))
+        .unwrap_or(false)
 }
 
 pub fn collect_merge_sources_from_folder(
@@ -371,23 +535,36 @@ pub fn collect_merge_sources_from_folder(
     let mut pending_dirs = vec![root.clone()];
     let mut sources = Vec::new();
     while let Some(project_path) = pending_dirs.pop() {
-        let mut entries = fs::read_dir(&project_path)
-            .map_err(|err| err.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|err| err.to_string())?;
+        let is_root = project_path == root;
+        let read_dir = match fs::read_dir(&project_path) {
+            Ok(iter) => iter,
+            Err(err) if is_root => return Err(err.to_string()),
+            Err(_) => continue,
+        };
+        let mut entries = read_dir.flatten().collect::<Vec<_>>();
         entries.sort_by_key(|entry| entry.path());
 
         for entry in entries {
-            let cdb_path = entry.path();
-            if cdb_path.is_dir() {
-                pending_dirs.push(cdb_path);
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
                 continue;
             }
-            if !cdb_path.is_file() || !is_cdb_file(&cdb_path) {
+            let cdb_path = entry.path();
+            if file_type.is_dir() {
+                if !is_skippable_scan_dir(&cdb_path) {
+                    pending_dirs.push(cdb_path);
+                }
+                continue;
+            }
+            if !file_type.is_file() || !is_cdb_file(&cdb_path) || is_internal_temp_cdb(&cdb_path) {
                 continue;
             }
 
-            let card_total = cdb_repository::count_cards_from_path(&cdb_path)?;
+            let Ok(card_total) = cdb_repository::count_cards_from_path(&cdb_path) else {
+                continue;
+            };
             sources.push(MergeSourceItemDto {
                 path: cdb_path.to_string_lossy().to_string(),
                 name: cdb_path
@@ -423,7 +600,13 @@ pub fn execute_cdb_merge_with_progress(
         request.include_scripts,
     )?;
     let (output_dir, output_cdb_path) = resolve_output_layout(&request)?;
-    validate_output_dir(&output_dir, &plan.sources)?;
+    validate_output_dir(
+        &output_dir,
+        &output_cdb_path,
+        &plan.sources,
+        request.include_images,
+        request.include_scripts,
+    )?;
     ensure_dir(&output_dir)?;
 
     // Load full cards one source at a time and keep only that source's
@@ -447,6 +630,7 @@ pub fn execute_cdb_merge_with_progress(
 
     let stage_dir = build_stage_dir(&output_cdb_path, "merge")?;
     ensure_dir(&stage_dir)?;
+    let mut stage_guard = StageDirGuard::new(stage_dir.clone());
     let staged_cdb_path = stage_dir.join(
         output_cdb_path
             .file_name()
@@ -551,33 +735,33 @@ pub fn execute_cdb_merge_with_progress(
             if backup_cdb_path.exists() {
                 fs::remove_file(&backup_cdb_path).map_err(|err| err.to_string())?;
             }
-            fs::rename(&output_cdb_path, &backup_cdb_path).map_err(|err| err.to_string())?;
+            rename_with_retry(&output_cdb_path, &backup_cdb_path)?;
         }
 
         if request.include_images && target_pics_dir.exists() {
             if backup_pics_dir.exists() {
                 fs::remove_dir_all(&backup_pics_dir).map_err(|err| err.to_string())?;
             }
-            fs::rename(&target_pics_dir, &backup_pics_dir).map_err(|err| err.to_string())?;
+            rename_with_retry(&target_pics_dir, &backup_pics_dir)?;
         }
 
         if request.include_scripts && target_script_dir.exists() {
             if backup_script_dir.exists() {
                 fs::remove_dir_all(&backup_script_dir).map_err(|err| err.to_string())?;
             }
-            fs::rename(&target_script_dir, &backup_script_dir).map_err(|err| err.to_string())?;
+            rename_with_retry(&target_script_dir, &backup_script_dir)?;
         }
 
-        fs::rename(&staged_cdb_path, &output_cdb_path).map_err(|err| err.to_string())?;
+        rename_with_retry(&staged_cdb_path, &output_cdb_path)?;
         moved_cdb = true;
 
         if request.include_images && staged_pics_dir.exists() {
-            fs::rename(&staged_pics_dir, &target_pics_dir).map_err(|err| err.to_string())?;
+            rename_with_retry(&staged_pics_dir, &target_pics_dir)?;
             moved_pics = true;
         }
 
         if request.include_scripts && staged_script_dir.exists() {
-            fs::rename(&staged_script_dir, &target_script_dir).map_err(|err| err.to_string())?;
+            rename_with_retry(&staged_script_dir, &target_script_dir)?;
             moved_scripts = true;
         }
 
@@ -595,15 +779,15 @@ pub fn execute_cdb_merge_with_progress(
             let _ = fs::remove_file(&output_cdb_path);
         }
         if backup_cdb_path.exists() {
-            let _ = fs::rename(&backup_cdb_path, &output_cdb_path);
+            let _ = rename_with_retry(&backup_cdb_path, &output_cdb_path);
         }
         if backup_pics_dir.exists() {
-            let _ = fs::rename(&backup_pics_dir, &target_pics_dir);
+            let _ = rename_with_retry(&backup_pics_dir, &target_pics_dir);
         }
         if backup_script_dir.exists() {
-            let _ = fs::rename(&backup_script_dir, &target_script_dir);
+            let _ = rename_with_retry(&backup_script_dir, &target_script_dir);
         }
-        let _ = fs::remove_dir_all(&stage_dir);
+        stage_guard.cleanup();
         return Err(error);
     }
 
@@ -619,7 +803,7 @@ pub fn execute_cdb_merge_with_progress(
     if backup_script_dir.exists() {
         let _ = fs::remove_dir_all(&backup_script_dir);
     }
-    let _ = fs::remove_dir_all(&stage_dir);
+    stage_guard.cleanup();
 
     Ok(ExecuteCdbMergeResponse {
         output_path: output_cdb_path.to_string_lossy().to_string(),
@@ -647,6 +831,27 @@ mod tests {
     }
 
     #[test]
+    fn collect_merge_sources_skips_hidden_dirs_and_corrupt_cdbs() {
+        let root = make_temp_dir("merge-skip-corrupt");
+        let valid_dir = root.join("pack");
+        let hidden_dir = root.join(".dey");
+        fs::create_dir_all(&valid_dir).unwrap();
+        fs::create_dir_all(&hidden_dir).unwrap();
+
+        let valid_cdb = valid_dir.join("valid.cdb");
+        create_test_cdb(&valid_cdb, &[(100, 0x1)]);
+        fs::write(valid_dir.join("corrupt.cdb"), b"not a sqlite database").unwrap();
+        fs::write(valid_dir.join(".__dataeditory-merge-backup.cdb"), b"temp").unwrap();
+        create_test_cdb(&hidden_dir.join("ignored.cdb"), &[(200, 0x1)]);
+
+        let sources = collect_merge_sources_from_folder(root.to_str().unwrap()).unwrap();
+
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].path, valid_cdb.to_string_lossy());
+        assert_eq!(sources[0].card_total, 1);
+    }
+
+    #[test]
     fn resolve_output_layout_wraps_explicit_output_path_in_same_name_folder() {
         let root = make_temp_dir("merge-output-path");
         let output_path = root.join("custom-name.cdb");
@@ -665,11 +870,33 @@ mod tests {
     }
 
     #[test]
-    fn validate_output_dir_rejects_nested_source_project_folder() {
-        let root = make_temp_dir("merge-output-nested");
+    fn resolve_output_layout_reuses_existing_matching_parent_folder() {
+        let root = make_temp_dir("merge-output-overwrite");
+        let existing_dir = root.join("merged");
+        fs::create_dir_all(&existing_dir).unwrap();
+        let existing_cdb = existing_dir.join("merged.cdb");
+        create_test_cdb(&existing_cdb, &[(100, 0x1)]);
+
+        let (output_dir, resolved) = resolve_output_layout(&ExecuteCdbMergeRequest {
+            source_paths: Vec::new(),
+            output_dir: String::new(),
+            output_path: Some(existing_cdb.to_string_lossy().to_string()),
+            include_images: false,
+            include_scripts: false,
+        })
+        .unwrap();
+
+        assert_eq!(output_dir, existing_dir);
+        assert_eq!(resolved, existing_cdb);
+    }
+
+    #[test]
+    fn validate_output_dir_allows_dedicated_subfolder_beside_source_cdb() {
+        let root = make_temp_dir("merge-output-subfolder");
         let source_dir = root.join("source");
-        let nested_output_dir = source_dir.join("merged");
-        fs::create_dir_all(&nested_output_dir).unwrap();
+        fs::create_dir_all(&source_dir).unwrap();
+        let output_dir = source_dir.join("merged");
+        let output_cdb = output_dir.join("merged.cdb");
 
         let source = MergeSourceContext {
             path: source_dir.join("cards.cdb").to_string_lossy().to_string(),
@@ -683,7 +910,88 @@ mod tests {
             },
         };
 
-        let error = validate_output_dir(&nested_output_dir, &[source]).unwrap_err();
-        assert!(error.contains("inside a source project folder"));
+        validate_output_dir(&output_dir, &output_cdb, &[source], true, true).unwrap();
+    }
+
+    #[test]
+    fn validate_output_dir_rejects_same_dir_and_asset_folder_overlap() {
+        let root = make_temp_dir("merge-output-conflict");
+        let source_dir = root.join("source");
+        fs::create_dir_all(&source_dir).unwrap();
+
+        let source = MergeSourceContext {
+            path: source_dir.join("cards.cdb").to_string_lossy().to_string(),
+            name: "cards.cdb".to_string(),
+            dir: source_dir.clone(),
+            cards: Vec::new(),
+            assets: MergeSourceAssetIndex {
+                main_image_codes: HashSet::new(),
+                field_image_codes: HashSet::new(),
+                script_codes: HashSet::new(),
+            },
+        };
+
+        let same_err = validate_output_dir(
+            &source_dir,
+            &source_dir.join("merged.cdb"),
+            std::slice::from_ref(&source),
+            true,
+            true,
+        )
+        .unwrap_err();
+        assert!(same_err.contains("same as a source project folder"));
+
+        let pics_dir = source_dir.join("pics");
+        let pics_err = validate_output_dir(
+            &pics_dir,
+            &pics_dir.join("pics.cdb"),
+            std::slice::from_ref(&source),
+            true,
+            true,
+        )
+        .unwrap_err();
+        assert!(pics_err.contains("source asset folder"));
+
+        let script_sub = source_dir.join("script").join("nested");
+        let script_err = validate_output_dir(
+            &script_sub,
+            &script_sub.join("nested.cdb"),
+            std::slice::from_ref(&source),
+            true,
+            true,
+        )
+        .unwrap_err();
+        assert!(script_err.contains("source asset folder"));
+    }
+
+    #[test]
+    fn execute_merge_into_same_parent_folder_as_sources_succeeds() {
+        let root = make_temp_dir("merge-e2e-same-parent");
+        let cdb_a = root.join("a.cdb");
+        let cdb_b = root.join("b.cdb");
+        create_test_cdb(&cdb_a, &[(100, 0x1), (200, 0x1)]);
+        create_test_cdb(&cdb_b, &[(200, 0x2), (300, 0x1)]);
+
+        let chosen_output = root.join("merged.cdb");
+        let response = execute_cdb_merge_with_progress(
+            ExecuteCdbMergeRequest {
+                source_paths: vec![
+                    cdb_a.to_string_lossy().to_string(),
+                    cdb_b.to_string_lossy().to_string(),
+                ],
+                output_dir: String::new(),
+                output_path: Some(chosen_output.to_string_lossy().to_string()),
+                include_images: true,
+                include_scripts: true,
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+
+        let expected_cdb = root.join("merged").join("merged.cdb");
+        assert_eq!(PathBuf::from(&response.output_path), expected_cdb);
+        assert!(expected_cdb.is_file());
+        let cards = cdb_repository::load_all_cards_from_path(&expected_cdb).unwrap();
+        assert_eq!(cards.len(), 3);
     }
 }
