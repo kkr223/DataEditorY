@@ -88,6 +88,39 @@ impl DocumentHostState {
         first_error.map_or(Ok(()), Err)
     }
 
+    /// Reverts uncommitted asset changes and clears host state for every tracked
+    /// document (used as a last-resort safety net on process exit).
+    pub fn clear_all(&self) {
+        let mut ids: Vec<String> = self
+            .pending_assets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        ids.extend(
+            self.undo
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .keys()
+                .cloned(),
+        );
+        ids.extend(
+            self.operations
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .keys()
+                .cloned(),
+        );
+        ids.sort();
+        ids.dedup();
+        for document_id in ids {
+            if let Err(error) = self.clear(&document_id) {
+                eprintln!("Failed to clear document host state for {document_id} on exit: {error}");
+            }
+        }
+    }
+
     fn record_asset_change(&self, document_id: &str, change: CardAssetIdChange, applied: bool) {
         self.pending_assets
             .lock()

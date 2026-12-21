@@ -87,6 +87,7 @@ pub fn run() {
             queue_open_cdb_paths(app, paths);
         }))
         .setup(|app| {
+            session::cdb::spawn_startup_session_cleanup(app.handle());
             let paths = collect_cdb_paths_from_args(std::env::args_os().skip(1));
             queue_open_cdb_paths(app.handle(), paths);
             Ok(())
@@ -133,6 +134,15 @@ pub fn run() {
             document_host::commands::provider_undo,
             document_host::commands::provider_close
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                app_handle
+                    .state::<document_host::DocumentHostState>()
+                    .clear_all();
+                let sessions = app_handle.state::<OpenCdbSessions>();
+                session::cdb::clear_all_sessions(sessions.inner());
+            }
+        });
 }
