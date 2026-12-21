@@ -33,6 +33,12 @@ function run(command, args, env = {}) {
 // tracked file is rewritten (interrupted or concurrent runs stay clean).
 
 async function runFrontendBuild(rawVariant) {
+  if (String(rawVariant ?? '').trim().toLowerCase() === 'web-pages') {
+    await run('bun', ['run', 'build:lua-intel']);
+    await run('bun', ['x', 'svelte-kit', 'sync']);
+    await run('bun', ['x', 'vite', 'build', '--config', 'vite.web.config.js']);
+    return;
+  }
   const variant = getBuildVariantConfig(rawVariant);
   if (variant.key === 'web') {
     await run('bun', ['run', 'build:lua-intel']);

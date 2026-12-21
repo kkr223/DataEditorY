@@ -16,6 +16,7 @@
     "build:base": "node scripts/run-variant-build.mjs frontend base",
     "build:extra": "node scripts/run-variant-build.mjs frontend extra",
     "build:web": "node scripts/run-variant-build.mjs frontend web",
+    "build:web:pages": "node scripts/run-variant-build.mjs frontend web-pages",
     "preview": "vite preview",
     "check": "bun run build:lua-intel && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:base": "node scripts/run-variant-build.mjs check base",

@@ -3,8 +3,13 @@
  * serve them over HTTP; the standalone build swaps this module for an inlined
  * implementation (see `bundledResources.standalone.ts`).
  */
+function resourceBase() {
+  const base = import.meta.env?.BASE_URL ?? '/';
+  return base.endsWith('/') ? base : `${base}/`;
+}
+
 export function bundledResourceUrl(path: string) {
-  return `/resources/${path.replace(/^[/\\]+/, '')}`;
+  return `${resourceBase()}resources/${path.replace(/^[/\\]+/, '')}`;
 }
 
 export async function fetchBundledText(path: string) {
