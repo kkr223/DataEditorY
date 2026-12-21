@@ -1,7 +1,6 @@
 <script lang="ts">
   import { _, locale } from 'svelte-i18n';
-  import { TYPE_MAP } from '#lib/domain/card/taxonomy.ts';
-  import { PRIMARY_TYPE_MASK, TYPE_SECTIONS } from './cardTypeSections.ts';
+  import { SINGLE_LAYOUT_TYPE_SECTIONS, TYPE_SECTIONS } from './cardTypeSections.ts';
 
   let {
     typeValue,
@@ -17,34 +16,6 @@
 
   const isEnglishLocale = $derived(($locale ?? '').startsWith('en'));
 
-  const activePrimaryBit = $derived.by(() => {
-    if ((typeValue & TYPE_MAP.spell) !== 0) return TYPE_MAP.spell;
-    if ((typeValue & TYPE_MAP.trap) !== 0) return TYPE_MAP.trap;
-    if ((typeValue & TYPE_MAP.monster) !== 0) return TYPE_MAP.monster;
-    return TYPE_MAP.monster;
-  });
-
-  const activeSection = $derived(
-    TYPE_SECTIONS.find((section) => section.primaryBit === activePrimaryBit) ?? TYPE_SECTIONS[0],
-  );
-
-  const subtypeOptions = $derived(
-    activeSection.rows.flat().filter((opt) => opt.bit !== activePrimaryBit),
-  );
-
-  function selectPrimaryType(bit: number) {
-    // Keep only subtypes that belong to the newly chosen primary type.
-    const nextSection = TYPE_SECTIONS.find((s) => s.primaryBit === bit);
-    const allowedBits = new Set(nextSection?.rows.flat().map((o) => o.bit) ?? []);
-    let next = (typeValue & ~PRIMARY_TYPE_MASK) | bit;
-    for (const section of TYPE_SECTIONS) {
-      for (const opt of section.rows.flat()) {
-        if (!allowedBits.has(opt.bit)) next &= ~opt.bit;
-      }
-    }
-    onChange(next);
-  }
-
   function toggleBit(bit: number, checked: boolean) {
     onChange(checked ? typeValue | bit : typeValue & ~bit);
   }
@@ -53,33 +24,26 @@
 {#if layout === 'single'}
   <div class="single-type-group">
     <span class="group-label">{label}</span>
-    <div class="primary-segmented" role="radiogroup" aria-label={label}>
-      {#each TYPE_SECTIONS as section (section.primaryBit)}
-        {@const selected = (typeValue & section.primaryBit) !== 0}
-        <button
-          type="button"
-          role="radio"
-          aria-checked={selected}
-          class="primary-seg-btn"
-          class:active={selected}
-          onclick={() => selectPrimaryType(section.primaryBit)}
-        >
-          {$_(section.primaryKey)}
-        </button>
-      {/each}
-    </div>
-    <div class="subtype-chips">
-      {#each subtypeOptions as option (option.bit)}
-        {@const checked = (typeValue & option.bit) !== 0}
-        <button
-          type="button"
-          class="subtype-chip"
-          class:active={checked}
-          aria-pressed={checked}
-          onclick={() => toggleBit(option.bit, !checked)}
-        >
-          {$_(option.key)}
-        </button>
+    <div class="single-type-sections">
+      {#each SINGLE_LAYOUT_TYPE_SECTIONS as section, sectionIndex (section.primaryBit)}
+        <div class="single-type-section" class:with-separator={sectionIndex > 0}>
+          <div class="subtype-chips">
+            {#each section.options as option (`${section.primaryBit}-${option.bit}`)}
+              {@const checked = (typeValue & option.bit) !== 0}
+              {@const isPrimary = option.bit === section.primaryBit}
+              <button
+                type="button"
+                class="subtype-chip"
+                class:primary={isPrimary}
+                class:active={checked}
+                aria-pressed={checked}
+                onclick={() => toggleBit(option.bit, !checked)}
+              >
+                {$_(option.key)}
+              </button>
+            {/each}
+          </div>
+        </div>
       {/each}
     </div>
   </div>
@@ -183,28 +147,15 @@
     gap: 10px;
   }
 
-  .primary-segmented {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
-    padding: 4px;
-    background: var(--bg-base);
-    border: 1px solid var(--border-color);
-    border-radius: var(--control-radius-soft);
+  .single-type-sections {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
 
-  .primary-seg-btn {
-    min-height: 38px;
-    border-radius: var(--control-radius);
-    font-size: var(--text-sm);
-    font-weight: 600;
-    color: var(--text-secondary);
-    transition: background-color 0.15s, color 0.15s;
-  }
-
-  .primary-seg-btn.active {
-    background: var(--accent-primary);
-    color: var(--text-on-accent);
+  .single-type-section.with-separator {
+    border-top: 1px solid var(--border-color);
+    padding-top: 10px;
   }
 
   .subtype-chips {
@@ -224,10 +175,21 @@
     font-weight: 500;
   }
 
+  .subtype-chip.primary {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
   .subtype-chip.active {
     background: var(--accent-soft-bg);
     border-color: var(--accent-primary);
     color: var(--text-primary);
     font-weight: 600;
+  }
+
+  .subtype-chip.primary.active {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--text-on-accent);
   }
 </style>

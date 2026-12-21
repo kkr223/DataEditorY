@@ -8,7 +8,7 @@
     parseEditableScaleInput,
     parseEditableStatInput,
   } from '#lib/domain/card/draft.ts';
-  import { ATTRIBUTE_OPTIONS, RACE_OPTIONS, TYPE_MAP } from '#lib/domain/card/taxonomy.ts';
+  import { ATTRIBUTE_OPTIONS, RACE_OPTIONS } from '#lib/domain/card/taxonomy.ts';
   import LinkMarkerField from './LinkMarkerField.svelte';
 
   let {
@@ -45,7 +45,6 @@
     onUpdateDraftScale: (side: 'left' | 'right', nextScale: number) => void;
   } = $props();
 
-  const isMonster = $derived((draftCard.type & TYPE_MAP.monster) !== 0);
   const attackInput = $derived(formatEditableStatValue(draftCard.attack));
   const defenseInput = $derived(isLink ? '0' : formatEditableStatValue(draftCard.defense));
   const leftScaleInput = $derived(formatEditableScaleValue(draftCard.lscale));
@@ -80,123 +79,119 @@
 </script>
 
 <div class="stat-section">
-  {#if isMonster}
-    <div class="two-col">
-      <div class="field-group">
-        <label for="mobile-edit-attribute">{attributeLabel}</label>
-        <select id="mobile-edit-attribute" bind:value={draftCard.attribute}>
-          {#each ATTRIBUTE_OPTIONS as opt}
-            <option value={opt.value}>{opt.key ? $_(opt.key) : opt.label}</option>
-          {/each}
-        </select>
-      </div>
-      <div class="field-group">
-        <label for="mobile-edit-race">{raceLabel}</label>
-        <select id="mobile-edit-race" bind:value={draftCard.race}>
-          {#each RACE_OPTIONS as r}
-            <option value={r.value}>{r.key ? $_(r.key) : ''}</option>
-          {/each}
-        </select>
-      </div>
-    </div>
-
+  <div class="two-col">
     <div class="field-group">
-      <label for="mobile-edit-level">{levelLabel}</label>
-      <select
-        id="mobile-edit-level"
-        value={getPackedLevel(draftCard.level)}
-        onchange={(e) => {
-          onUpdateDraftLevel(parseInt((e.currentTarget as HTMLSelectElement).value, 10));
-        }}
-      >
-        <option value={0}>{levelNoneLabel}</option>
-        {#each Array.from({ length: 13 }, (_, i) => i + 1) as lvl}
-          <option value={lvl}>{lvl}</option>
+      <label for="mobile-edit-attribute">{attributeLabel}</label>
+      <select id="mobile-edit-attribute" bind:value={draftCard.attribute}>
+        {#each ATTRIBUTE_OPTIONS as opt}
+          <option value={opt.value}>{opt.key ? $_(opt.key) : opt.label}</option>
         {/each}
       </select>
     </div>
+    <div class="field-group">
+      <label for="mobile-edit-race">{raceLabel}</label>
+      <select id="mobile-edit-race" bind:value={draftCard.race}>
+        {#each RACE_OPTIONS as r}
+          <option value={r.value}>{r.key ? $_(r.key) : ''}</option>
+        {/each}
+      </select>
+    </div>
+  </div>
 
-    <div class="two-col">
+  <div class="field-group">
+    <label for="mobile-edit-level">{levelLabel}</label>
+    <select
+      id="mobile-edit-level"
+      value={getPackedLevel(draftCard.level)}
+      onchange={(e) => {
+        onUpdateDraftLevel(parseInt((e.currentTarget as HTMLSelectElement).value, 10));
+      }}
+    >
+      <option value={0}>{levelNoneLabel}</option>
+      {#each Array.from({ length: 13 }, (_, i) => i + 1) as lvl}
+        <option value={lvl}>{lvl}</option>
+      {/each}
+    </select>
+  </div>
+
+  <div class="two-col">
+    <div class="field-group">
+      <label for="mobile-edit-atk">{atkLabel}</label>
+      <div class="stat-input-row">
+        <input
+          type="text"
+          inputmode="text"
+          id="mobile-edit-atk"
+          value={attackInput}
+          oninput={handleAttackInput}
+        />
+        <button
+          type="button"
+          class="unknown-btn"
+          class:active={draftCard.attack === -2}
+          onclick={() => toggleUnknownStat('attack')}
+          aria-label="?"
+        >?</button>
+      </div>
+    </div>
+
+    {#if !isLink}
       <div class="field-group">
-        <label for="mobile-edit-atk">{atkLabel}</label>
+        <label for="mobile-edit-def">{defLabel}</label>
         <div class="stat-input-row">
           <input
             type="text"
             inputmode="text"
-            id="mobile-edit-atk"
-            value={attackInput}
-            oninput={handleAttackInput}
+            id="mobile-edit-def"
+            value={defenseInput}
+            oninput={handleDefenseInput}
           />
           <button
             type="button"
             class="unknown-btn"
-            class:active={draftCard.attack === -2}
-            onclick={() => toggleUnknownStat('attack')}
+            class:active={draftCard.defense === -2}
+            onclick={() => toggleUnknownStat('defense')}
             aria-label="?"
           >?</button>
         </div>
       </div>
-
-      {#if !isLink}
-        <div class="field-group">
-          <label for="mobile-edit-def">{defLabel}</label>
-          <div class="stat-input-row">
-            <input
-              type="text"
-              inputmode="text"
-              id="mobile-edit-def"
-              value={defenseInput}
-              oninput={handleDefenseInput}
-            />
-            <button
-              type="button"
-              class="unknown-btn"
-              class:active={draftCard.defense === -2}
-              onclick={() => toggleUnknownStat('defense')}
-              aria-label="?"
-            >?</button>
-          </div>
-        </div>
-      {/if}
-    </div>
-
-    {#if isPend}
-      <div class="two-col">
-        <div class="field-group">
-          <label for="mobile-edit-lscale">{scaleLabel} ({scaleLeftLabel})</label>
-          <input
-            type="text"
-            inputmode="numeric"
-            id="mobile-edit-lscale"
-            value={leftScaleInput}
-            oninput={(e) => handleScaleInput('left', e)}
-          />
-        </div>
-        <div class="field-group">
-          <label for="mobile-edit-rscale">{scaleLabel} ({scaleRightLabel})</label>
-          <input
-            type="text"
-            inputmode="numeric"
-            id="mobile-edit-rscale"
-            value={rightScaleInput}
-            oninput={(e) => handleScaleInput('right', e)}
-          />
-        </div>
-      </div>
     {/if}
+  </div>
 
-    {#if isLink}
+  {#if isPend}
+    <div class="two-col">
       <div class="field-group">
-        <span class="group-label">{linkMarkersLabel}</span>
-        <LinkMarkerField
-          linkMarker={draftCard.linkMarker}
-          size="touch"
-          onToggle={(bit) => { draftCard.linkMarker ^= bit; }}
+        <label for="mobile-edit-lscale">{scaleLabel} ({scaleLeftLabel})</label>
+        <input
+          type="text"
+          inputmode="numeric"
+          id="mobile-edit-lscale"
+          value={leftScaleInput}
+          oninput={(e) => handleScaleInput('left', e)}
         />
       </div>
-    {/if}
-  {:else}
-    <p class="non-monster-hint">{$_('mobile.stats_monster_only')}</p>
+      <div class="field-group">
+        <label for="mobile-edit-rscale">{scaleLabel} ({scaleRightLabel})</label>
+        <input
+          type="text"
+          inputmode="numeric"
+          id="mobile-edit-rscale"
+          value={rightScaleInput}
+          oninput={(e) => handleScaleInput('right', e)}
+        />
+      </div>
+    </div>
+  {/if}
+
+  {#if isLink}
+    <div class="field-group">
+      <span class="group-label">{linkMarkersLabel}</span>
+      <LinkMarkerField
+        linkMarker={draftCard.linkMarker}
+        size="touch"
+        onToggle={(bit) => { draftCard.linkMarker ^= bit; }}
+      />
+    </div>
   {/if}
 </div>
 
@@ -259,11 +254,5 @@
     background: var(--accent-primary);
     border-color: var(--accent-primary);
     color: var(--text-on-accent);
-  }
-
-  .non-monster-hint {
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    padding: 8px 0;
   }
 </style>

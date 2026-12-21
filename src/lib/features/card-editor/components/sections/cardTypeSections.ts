@@ -61,4 +61,21 @@ export const TYPE_SECTIONS: TypeSection[] = [
   },
 ];
 
-export const PRIMARY_TYPE_MASK = TYPE_MAP.monster | TYPE_MAP.spell | TYPE_MAP.trap;
+export const SINGLE_LAYOUT_TYPE_SECTIONS: { primaryBit: number; options: TypeOption[] }[] = TYPE_SECTIONS.map((section) => {
+  const options = section.rows.flat();
+  if (section.primaryBit === TYPE_MAP.spell) {
+    return {
+      primaryBit: section.primaryBit,
+      options: [
+        options[0],
+        options[1],
+        { bit: SUBTYPE_MAP.continuous_spell, key: 'editor.subtype.continuous' },
+        ...options.slice(2),
+      ],
+    };
+  }
+  return {
+    primaryBit: section.primaryBit,
+    options,
+  };
+});
