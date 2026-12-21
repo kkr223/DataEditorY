@@ -2,30 +2,32 @@
 
 ## Responsibility
 
-Tauri IPC Adapter — owns raw `invoke()` calls and the document host client. Most feature code should call `src/lib/native/*Api.ts`; this directory is the low-level transport.
+Tauri IPC Adapter — owns raw `invoke()` calls. UI code should not import this module directly: use `platform/host` for platform capabilities, `platform/transport` for CDB document operations, and `src/lib/native/*Api.ts` for typed feature APIs.
 
 ## Design
 
 ### Two IPC Protocols
 
 1. **Direct Commands** (`commands.ts`) — typed wrappers around `invokeCommand()` for specific Rust handlers:
-   - CDB operations: `readCdb`, `writeCdb`, `createCdbFromCards`, `analyzeCdbMerge`, `executeCdbMerge`, `collectMergeSourcesFromFolder`
-   - Media/FS: `readTextFile`, `writeFile`, `writeBinaryFile`, `pathExists`, `listImageFolderEntries`, `copyImage`, `readImage`, `importCardImage`, `loadStringsConf`
+   - CDB operations: `readBinaryFile`, `writeBinaryFile`, `createCdbFromCards`, `analyzeCdbMerge`, `executeCdbMerge`, `collectMergeSourcesFromFolder`
+   - Media/FS: `readTextFile`, `readBinaryFile`, `writeBinaryFile`, `pathExists`, `listImageFolderEntries`, `importCardImage`, `loadStringsConf`
    - Scripts: `getCardScriptInfo`, `readCardScriptDocument`, `writeCardScript`, `saveCardScript`
    - Settings: `loadAppSettings`, `saveAppSettings`, `loadSecretKey`, `setCoverImage`, `clearCoverImage`
    - Metadata/tasks/assets: workspace metadata, Lua replace, asset checks, and long-task helpers
    - Package: `packageCdbAssetsAsZip`
    - App: `appendErrorLog`, `consumePendingOpenCdbPaths`, `openInSystemEditor`, `openInDefaultApp`
 
-2. **Document Host Protocol** (`documentHost.ts`) — generic provider operations:
-   - `providerOpen` / `providerQuery` / `providerExecute` / `providerSave` / `providerUndo` / `providerClose`
-   - `codecExport`
-   - `TauriDocumentProvider` class wraps these into a `DataProvider` interface for the CDB module
-   - `saveProviderDocument` helper for CDB codec's encode step
+2. **Document Host Transport** (`platform/transport/tauri.ts`) — generic provider operations:
+   - `provider_open` / `provider_query` / `provider_execute` / `provider_save` / `provider_undo` / `provider_close`
+   - `DocumentHostProvider` in `platform/transport/provider.ts` adapts the transport to the CDB module
 
 ### Bridge Object
 
-`index.ts` exports `tauriBridge` — a convenience object re-exporting Tauri plugin APIs (`ask`, `message`, `open`, `save`, `convertFileSrc`, `dirname`, `join`, `listen`, `resolveResource`).
+`index.ts` exports `tauriBridge` — a convenience object re-exporting Tauri plugin APIs (`ask`, `message`, `open`, `save`, `convertFileSrc`, `getCurrentWindow`, `dirname`, `join`, `listen`, `resolveResource`).
+
+### Binary IPC
+
+`read_binary_file` returns a raw `tauri::ipc::Response` and `write_binary_file` accepts a raw request body framed as `[u32 little-endian path length][utf-8 path][file bytes]`. Binary data never passes through JSON arrays.
 
 ## Files
 
@@ -33,7 +35,6 @@ Tauri IPC Adapter — owns raw `invoke()` calls and the document host client. Mo
 |------|---------|
 | `index.ts` | `invokeCommand<T>()` wrapper + `tauriBridge` object |
 | `commands.ts` | ~30 typed Rust command wrappers + TS types for DTOs |
-| `documentHost.ts` | Document host IPC + `TauriDocumentProvider` class |
 
 ## Integration
 

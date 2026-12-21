@@ -1,6 +1,6 @@
 import { get, fromStore } from 'svelte/store';
 import { _ } from 'svelte-i18n';
-import { tauriBridge } from '#lib/infrastructure/tauri/index.ts';
+import { host } from '#lib/platform/host/index.ts';
 import { activeTab } from '#lib/stores/db.ts';
 import { activeScriptTab } from '#lib/stores/scriptEditor.svelte.ts';
 import { appShellState } from '#lib/stores/appShell.svelte.ts';
@@ -10,10 +10,12 @@ import { workspaceState } from '#lib/core/workspace/store.svelte.ts';
 import { getCdbPathIdentity } from '#lib/core/workspace/cdbPathIdentity.ts';
 import { saveWorkspaceDocument } from '#lib/application/workspace/commandBus.ts';
 import { startTask } from '#lib/native/taskApi.ts';
+import { documentRuntime } from '#lib/platform/appRuntime.ts';
 import { appendWorkspaceTaskHistoryForPath } from '#lib/modules/card/workbench/workspaceMetadataState.svelte.ts';
 
 const activeTabState = fromStore(activeTab);
 const activeScriptTabState = fromStore(activeScriptTab);
+const hasLuaModule = documentRuntime.registry.modules.has('lua');
 
 function t(key: string, options?: Record<string, unknown>) {
   return String(get(_)(key, options as never));
@@ -34,7 +36,7 @@ export function createPackageController(
   enqueueBackgroundTask: (input: EnqueueBackgroundTaskInput) => void,
 ) {
   function getCurrentPackageCdbPath() {
-    if (appShellState.mainView === 'script' && activeScriptTabState.current?.cdbPath) {
+    if (hasLuaModule && appShellState.mainView === 'script' && activeScriptTabState.current?.cdbPath) {
       return activeScriptTabState.current.cdbPath;
     }
 
@@ -47,12 +49,13 @@ export function createPackageController(
       : null;
 
     if (
-      appShellState.mainView === 'script'
+      hasLuaModule
+      && appShellState.mainView === 'script'
       && activeScriptTabState.current?.cdbPath
       && getCdbPathIdentity(activeScriptTabState.current.cdbPath) === getCdbPathIdentity(targetCdbPath)
       && activeScriptWorkspace?.dirty
     ) {
-      const confirmed = await tauriBridge.ask(t('editor.package_zip_unsaved_script_confirm'), {
+      const confirmed = await host.dialogs.confirm(t('editor.package_zip_unsaved_script_confirm'), {
         title: t('editor.package_zip_unsaved_title'),
         kind: 'warning',
       });
@@ -72,7 +75,7 @@ export function createPackageController(
     ) ?? null;
 
     if (sourceWorkspace?.dirty) {
-      const confirmed = await tauriBridge.ask(
+      const confirmed = await host.dialogs.confirm(
         t('editor.package_zip_unsaved_cdb_confirm', {
           values: { name: sourceWorkspace.title },
         }),
@@ -120,7 +123,7 @@ export function createPackageController(
       return;
     }
 
-    const outputPath = await tauriBridge.save({
+    const outputPath = await host.dialogs.save({
       defaultPath: cdbPath.replace(/\.cdb$/i, `.${format}`),
       filters: [{ name: format.toUpperCase(), extensions: [format] }],
     });

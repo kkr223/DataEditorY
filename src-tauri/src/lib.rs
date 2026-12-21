@@ -87,6 +87,7 @@ pub fn run() {
             queue_open_cdb_paths(app, paths);
         }))
         .setup(|app| {
+            session::cdb::spawn_startup_session_cleanup(app.handle());
             let paths = collect_cdb_paths_from_args(std::env::args_os().skip(1));
             queue_open_cdb_paths(app.handle(), paths);
             Ok(())
@@ -100,15 +101,14 @@ pub fn run() {
             commands::assets_check::check_assets,
             commands::lua_replace::preview_lua_replace,
             commands::lua_replace::apply_lua_replace,
-            commands::media::read_cdb,
+            commands::media::read_binary_file,
             commands::media::read_text_file,
-            commands::media::write_file,
+            commands::media::write_binary_file,
             commands::media::path_exists,
             commands::media::resolve_resource_file,
             commands::media::list_image_folder_entries,
             commands::media::read_lua_helper_scripts,
             commands::media::read_builtin_lua_helper_scripts,
-            commands::media::read_image,
             commands::media::import_card_image,
             commands::media::load_strings_conf,
             commands::media::open_in_system_editor,
@@ -132,9 +132,17 @@ pub fn run() {
             document_host::commands::provider_execute,
             document_host::commands::provider_save,
             document_host::commands::provider_undo,
-            document_host::commands::provider_close,
-            document_host::commands::codec_export
+            document_host::commands::provider_close
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                app_handle
+                    .state::<document_host::DocumentHostState>()
+                    .clear_all();
+                let sessions = app_handle.state::<OpenCdbSessions>();
+                session::cdb::clear_all_sessions(sessions.inner());
+            }
+        });
 }

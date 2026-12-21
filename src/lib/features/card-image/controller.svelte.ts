@@ -1,12 +1,14 @@
+import { compressCardImageForExport } from './exportCompression';
+import { host } from '#lib/platform/host/index.ts';
+import { appSettingsState } from '#lib/stores/appSettings.svelte.ts';
 import { onDestroy, tick } from 'svelte';
 import { get } from 'svelte/store';
 import { _ } from 'svelte-i18n';
 import type { CardDataEntry } from '#lib/types/index.ts';
 import { showToast } from '#lib/stores/toast.svelte.ts';
-import { tauriBridge } from '#lib/infrastructure/tauri/index.ts';
+import { join } from '#lib/core/path.ts';
 import { pathExists, readTextFile, writeBinaryFile, writeTextFile } from '#lib/native/assetApi.ts';
 import { getPicsDir } from '#lib/services/cardImageService.ts';
-import { toMediaProtocolSrc } from '#lib/utils/mediaProtocol.ts';
 import {
   CARD_IMAGE_LANGUAGE_OPTIONS,
   createCardImageFormData,
@@ -14,6 +16,7 @@ import {
   normalizeCardImageFormData,
   parseCardImageConfigDocument,
   reloadCardImageFormFromCdb,
+  upgradeCardImageMonsterType,
   serializeCardImageConfigDocument,
   type CardImageConfigDocument,
   type CardImageFormData,
@@ -247,13 +250,13 @@ export function createCardImageController(source: CardImageControllerSource) {
   }
 
   async function getResourcePath() {
-    if (!tauriBridge.isTauri()) {
+    if (host.kind !== 'tauri') {
       return `${window.location.origin}/resources/yugioh-card`;
     }
 
     if (!resourcePathPromise) {
-      resourcePathPromise = tauriBridge.resolveResource('resources/yugioh-card')
-        .then((path) => toMediaProtocolSrc(path))
+      resourcePathPromise = host.media.resolveResource('resources/yugioh-card')
+        .then((path) => host.media.toDisplayUrl(path))
         .catch((error) => {
           console.error('Failed to resolve yugioh-card resource path', error);
           void writeErrorLog({
@@ -394,7 +397,7 @@ export function createCardImageController(source: CardImageControllerSource) {
   }
 
   function hydrateFromConfigDocument(document: CardImageConfigDocument) {
-    const persistedForm = normalizeCardImageFormData(document.form ?? {});
+    const persistedForm = upgradeCardImageMonsterType(normalizeCardImageFormData(document.form ?? {}), source.card());
     const form = normalizeCardImageFormData({
       ...persistedForm,
       image: resolveWorkspaceCardImageAssetSrc(source.cdbPath(), persistedForm.image),
@@ -801,12 +804,12 @@ export function createCardImageController(source: CardImageControllerSource) {
 
   async function handleConfigImport() {
     const isCurrent = operations.begin('import');
-    if (!tauriBridge.isTauri()) {
+    if (host.kind !== 'tauri') {
       openConfigFilePicker();
       return;
     }
 
-    const selected = await tauriBridge.open({
+    const selected = await host.dialogs.open({
       multiple: false,
       filters: [{ name: 'JSON', extensions: ['json'] }],
     });
@@ -859,8 +862,8 @@ export function createCardImageController(source: CardImageControllerSource) {
         }),
       });
 
-      if (tauriBridge.isTauri()) {
-        const targetPath = await tauriBridge.save({
+      if (host.kind === 'tauri') {
+        const targetPath = await host.dialogs.save({
           defaultPath: getConfigFileName(),
           filters: [{ name: 'JSON', extensions: ['json'] }],
         });
@@ -1835,7 +1838,7 @@ export function createCardImageController(source: CardImageControllerSource) {
           language: state.form.language,
           font: state.form.font,
           resourcePath: state.resolvedResourcePath,
-          isTauri: tauriBridge.isTauri(),
+          isTauri: host.kind === 'tauri',
         },
       });
       state.errorMessage = t('editor.card_image_generate_failed');
@@ -2151,16 +2154,18 @@ export function createCardImageController(source: CardImageControllerSource) {
     state.isDownloading = true;
 
     try {
-      const pngBlob = await renderCardBlob(buildPngData(), 'png');
+      const maxSizeKb = appSettingsState.values.cardImageMaxSizeKb ?? 0;
+      const renderedPng = await renderCardBlob(buildPngData(), 'png');
+      const pngBlob = await compressCardImageForExport(renderedPng, 'png', maxSizeKb);
 
-      const targetPath = await tauriBridge.save({
+      const targetPath = await host.dialogs.save({
         defaultPath: `${state.form.password || card.code || 'card'}.png`,
         filters: [{ name: 'PNG', extensions: ['png'] }],
       });
       if (!targetPath) return;
 
       const bytes = await blobToUint8Array(pngBlob);
-      await writeBinaryFile(targetPath, Array.from(bytes));
+      await writeBinaryFile(targetPath, bytes);
       showToast(t('editor.card_image_download_success'), 'success');
     } catch (error) {
       console.error('Failed to download generated card image', error);
@@ -2192,13 +2197,13 @@ export function createCardImageController(source: CardImageControllerSource) {
 
     try {
       const picsDir = await getPicsDir(cdbPath);
-      const picPath = await tauriBridge.join(picsDir, `${card.code}.jpg`);
-      const fieldPicPath = await tauriBridge.join(picsDir, 'field', `${card.code}.jpg`);
+      const picPath = join(picsDir, `${card.code}.jpg`);
+      const fieldPicPath = join(picsDir, 'field', `${card.code}.jpg`);
       const jpgData = buildJpgData();
 
       let shouldOverwrite = true;
       if (await pathExists(picPath)) {
-        shouldOverwrite = await tauriBridge.ask(t('editor.card_image_save_jpg_overwrite_confirm', {
+        shouldOverwrite = await host.dialogs.confirm(t('editor.card_image_save_jpg_overwrite_confirm', {
           values: { code: String(card.code) },
         }), {
           title: t('editor.card_image_save_jpg_overwrite_title'),
@@ -2208,18 +2213,21 @@ export function createCardImageController(source: CardImageControllerSource) {
 
       if (!shouldOverwrite) return;
 
-      const jpgBlob = await renderCardBlob(jpgData, 'jpg', 0.92);
+      const maxSizeKb = appSettingsState.values.cardImageMaxSizeKb ?? 0;
+      const renderedJpg = await renderCardBlob(jpgData, 'jpg', 0.92);
+      const jpgBlob = await compressCardImageForExport(renderedJpg, 'jpg', maxSizeKb);
       const bytes = await blobToUint8Array(jpgBlob);
 
       let fieldArtBytes: Uint8Array | null = null;
       if (isFieldSpellCard(jpgData) && state.croppedImageDataUrl) {
-        const fieldArtBlob = await renderSquareJpgBlob(state.croppedImageDataUrl, FIELD_SPELL_ART_SIZE, 0.92);
+        const renderedFieldArt = await renderSquareJpgBlob(state.croppedImageDataUrl, FIELD_SPELL_ART_SIZE, 0.92);
+        const fieldArtBlob = await compressCardImageForExport(renderedFieldArt, 'jpg', maxSizeKb);
         fieldArtBytes = await blobToUint8Array(fieldArtBlob);
       }
 
-      await writeBinaryFile(picPath, Array.from(bytes));
+      await writeBinaryFile(picPath, bytes);
       if (fieldArtBytes) {
-        await writeBinaryFile(fieldPicPath, Array.from(fieldArtBytes));
+        await writeBinaryFile(fieldPicPath, fieldArtBytes);
       }
       await source.onSavedJpg();
       showToast(t('editor.card_image_save_jpg_success', {

@@ -12,7 +12,11 @@ export const MAX_RECENT_CDB_HISTORY = 20;
 export const recentCdbHistory = writable<RecentCdbEntry[]>([]);
 
 function canUseLocalStorage() {
-  return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
+  try {
+    return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
+  } catch {
+    return false;
+  }
 }
 
 function normalizeRecentCdbHistory(value: unknown): RecentCdbEntry[] {

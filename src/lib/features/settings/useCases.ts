@@ -1,5 +1,4 @@
-import { tauriBridge } from '#lib/infrastructure/tauri/index.ts';
-import { openInSystemEditor } from '#lib/native/scriptApi.ts';
+import { host } from '#lib/platform/host/index.ts';
 import {
   clearCustomCoverImage,
   saveAppSettings,
@@ -15,7 +14,7 @@ type Translate = (key: string, options?: Record<string, unknown>) => string;
 export async function pickCoverImageFlow(input: {
   t: Translate;
 }) {
-  const selected = await tauriBridge.open({
+  const selected = await host.dialogs.open({
     multiple: false,
     filters: [{ name: 'JPEG', extensions: ['jpg', 'jpeg'] }],
   });
@@ -55,6 +54,10 @@ export async function saveSettingsFlow(input: {
   t: Translate;
 }) {
   const validationError = validateSettingsForm(input.form);
+  if (validationError === 'image-size') {
+    showToast(input.t('settings.card_image_max_size_invalid'), 'error');
+    return false;
+  }
   if (validationError === 'snippets') {
     showToast(input.t('settings.snippets_invalid'), 'error');
     return false;
@@ -81,6 +84,7 @@ export async function saveSettingsFlow(input: {
       saveScriptImageToLocal: input.form.saveScriptImageToLocal,
       autoCompleteFunctionParameters: input.form.autoCompleteFunctionParameters,
       scriptEditorFontSize: input.form.scriptEditorFontSize,
+      cardImageMaxSizeKb: input.form.cardImageMaxSizeKb,
       scriptSnippets: input.form.scriptSnippets,
       packageIncludePatterns: parsePackageIncludePatternsText(input.form.packageIncludePatternsText),
       shortcutBindings: input.form.shortcutBindings,
@@ -106,6 +110,8 @@ export async function openErrorLogFlow(input: {
   }
 
   try {
+    if (host.kind === 'web') return false;
+    const { openInSystemEditor } = await import('#lib/native/scriptApi.ts');
     await openInSystemEditor(input.errorLogPath);
     return true;
   } catch (error) {

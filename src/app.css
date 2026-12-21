@@ -2,6 +2,7 @@
 
 :root {
   --ui-scale: 1;
+  --keyboard-inset: 0px;
   color-scheme: dark;
   /* Default theme: dark */
   --bg-base: #15191f;
@@ -152,6 +153,28 @@
   --focus-outline: 2px solid color-mix(in srgb, var(--accent-primary) 85%, black 15%);
 }
 
+[data-layout='mobile'] {
+  --ui-scale: 1;
+  --text-2xs: 12px;
+  --text-xs: 13px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-md: 17px;
+  --text-lg: 19px;
+  --text-xl: 21px;
+  --text-2xl: 24px;
+  --control-height-sm: 38px;
+  --control-height-md: 44px;
+  --touch-target: 44px;
+  --bar-height: 56px;
+  --spacing-xs: 4px;
+  --spacing-sm: 8px;
+  --spacing-md: 16px;
+  --spacing-lg: 24px;
+  --spacing-xl: 32px;
+  --radius-sheet: 16px;
+}
+
 *, *::before, *::after {
   box-sizing: border-box;
   margin: 0;
@@ -174,23 +197,25 @@ html, body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Custom Scrollbar */
-::-webkit-scrollbar {
+/* Custom Scrollbar (desktop / non-mobile) */
+:root:not([data-layout='mobile']) ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
-::-webkit-scrollbar-track {
+:root:not([data-layout='mobile']) ::-webkit-scrollbar-track {
   background: var(--bg-base);
 }
 
-::-webkit-scrollbar-thumb {
+:root:not([data-layout='mobile']) ::-webkit-scrollbar-thumb {
   background: var(--bg-surface-hover);
   border-radius: var(--control-radius);
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: var(--bg-surface-active);
+@media (hover: hover) {
+  :root:not([data-layout='mobile']) ::-webkit-scrollbar-thumb:hover {
+    background: var(--bg-surface-active);
+  }
 }
 
 /* Common form elements base style */

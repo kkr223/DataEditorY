@@ -1,4 +1,8 @@
+import { host } from '#lib/platform/host/index.ts';
+import { safeLocalStorage, safeSessionStorage } from '#lib/platform/host/safeStorage.ts';
+import { basename } from '#lib/core/path.ts';
 import { handleCopySelection, handlePasteSelection, handleDeleteSelection } from '#lib/features/card-editor/selectionActions.ts';
+import { handleCreateAlternateArtwork } from '#lib/features/card-editor/alternateArtwork.ts';
 import { handleTextContextMenu } from '#lib/features/context-menu/textMenu.ts';
 import { get, fromStore } from 'svelte/store';
 import { createListenerScope } from './listenerScope';
@@ -6,8 +10,6 @@ import { closeDocumentsForWindowExit } from './workspaceShutdown';
 import { documentRuntime } from '#lib/platform/appRuntime.ts';
 import { flushAllWorkspaceMetadataSaves } from '#lib/features/workspace-metadata/state.svelte.ts';
 import { _, locale } from 'svelte-i18n';
-import { getCurrentWindow } from '@tauri-apps/api/window';
-import { tauriBridge } from '#lib/infrastructure/tauri/index.ts';
 import { consumePendingOpenCdbPaths } from '#lib/native/cdbApi.ts';
 import {
   getLastUndoLabel,
@@ -33,7 +35,6 @@ import { showToast } from '#lib/stores/toast.svelte.ts';
 import { dispatchAppShortcut } from '#lib/utils/shortcuts.ts';
 import { isExpectedCancellationError, writeErrorLog } from '#lib/utils/errorLog.ts';
 import {
-  type DragDropPayload,
   isCdbFilePath,
   isEditableTarget,
   isNativeTextUndoTarget,
@@ -53,6 +54,7 @@ import {
 } from '#lib/application/workspace/lifecycle.ts';
 import { SETTINGS_WORKSPACE_ID, workspaceState } from '#lib/core/workspace/store.svelte.ts';
 import { hasWorkspaceCardDraftUndo } from '#lib/modules/card/workbench/cardDraftWorkspaceState.svelte.ts';
+import { layoutState } from '#lib/stores/layoutMode.svelte.ts';
 
 const PRELOAD_RETRY_KEY = 'dataeditory:preload-retry';
 const OPEN_HISTORY_HIDE_DELAY_MS = 180;
@@ -99,7 +101,9 @@ export function createShellLayoutController() {
   function applyTheme(next: 'dark' | 'light') {
     state.theme = next;
     document.documentElement.setAttribute('data-theme', next);
-    localStorage.setItem('theme', next);
+    safeLocalStorage.setItem('theme', next);
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) meta.content = next === 'light' ? '#f4f7fc' : '#15191f';
   }
 
   function toggleLanguage() {
@@ -146,6 +150,15 @@ export function createShellLayoutController() {
   }
 
   async function handleOpenRecent(path: string) {
+    if (host.kind === 'web' && !await host.fs.exists(path)) {
+      showToast(String(get(_)('nav.open_recent_reimport')), 'info');
+      const reopenedId = await openDbWorkspace();
+      const reopened = reopenedId ? documentRuntime.getDocument(reopenedId) : null;
+      if (reopened?.title === basename(path) && reopened.source?.uri !== path) {
+        removeRecentCdbHistoryEntry(path);
+      }
+      return;
+    }
     const openedId = await openCdbHistoryEntry(path);
     if (!openedId) {
       showToast(String(get(_)('nav.open_recent_failed')), 'error');
@@ -239,7 +252,7 @@ export function createShellLayoutController() {
     const detail = lastUndoLabel
       ? String(get(_)('editor.undo_last_action', { values: { action: lastUndoLabel } } as never))
       : '';
-    const confirmed = await tauriBridge.ask(
+    const confirmed = await host.dialogs.confirm(
       String(get(_)('editor.undo_confirm', { values: { detail: detail ? `\n${detail}` : '' } } as never)),
       {
         title: String(get(_)('editor.undo_title')),
@@ -261,6 +274,7 @@ export function createShellLayoutController() {
 
   function handleGlobalKeydown(event: KeyboardEvent) {
     if (event.defaultPrevented || event.repeat || event.isComposing) return;
+    if (layoutState.mode === 'mobile' && layoutState.coarsePointer) return;
 
     const key = event.key.toLowerCase();
     const shortcuts = appSettingsState.values.shortcutBindings;
@@ -317,7 +331,9 @@ export function createShellLayoutController() {
       return;
     }
 
-    if (editable && !isShortcutEvent('global.saveWorkspace', event, shortcuts)) {
+    if (editable
+      && !isShortcutEvent('global.saveWorkspace', event, shortcuts)
+      && !isShortcutEvent('global.createAlternateArtwork', event, shortcuts)) {
       return;
     }
 
@@ -342,6 +358,13 @@ export function createShellLayoutController() {
       return;
     }
 
+    if (isShortcutEvent('global.createAlternateArtwork', event, shortcuts)) {
+      if (!isDbWorkspaceActive) return;
+      event.preventDefault();
+      void handleCreateAlternateArtwork();
+      return;
+    }
+
     if (isShortcutEvent('global.saveWorkspace', event, shortcuts)) {
       event.preventDefault();
       void handleSave();
@@ -352,7 +375,14 @@ export function createShellLayoutController() {
       return;
     }
 
+    // A modal dialog owns keyboard input; list shortcuts must not act behind it.
+    if (document.querySelector('[aria-modal="true"]')) {
+      return;
+    }
+
     if (!editable && isShortcutEvent('global.copySelection', event, shortcuts)) {
+      // Let the browser copy selected text instead of replacing it with cards.
+      if (window.getSelection()?.toString().trim()) return;
       event.preventDefault();
       void handleCopySelection();
       return;
@@ -373,7 +403,7 @@ export function createShellLayoutController() {
   }
 
   function setup() {
-    const saved = localStorage.getItem('theme');
+    const saved = safeLocalStorage.getItem('theme');
     if (saved === 'light' || saved === 'dark') {
       applyTheme(saved);
     } else {
@@ -387,35 +417,35 @@ export function createShellLayoutController() {
     loadRecentCdbHistory();
     const listeners = createListenerScope();
 
-    if (tauriBridge.isTauri()) {
+    if (host.kind === 'tauri') {
       void consumePendingOpenCdbPaths()
         .then((paths) => { if (!listeners.disposed) return handleExternalOpenPaths(paths); })
         .catch((error) => {
           console.error('Failed to consume pending cdb paths:', error);
           void writeErrorLog({ source: 'shell.consume-pending-open-cdb-paths', error });
         });
-
-      listeners.add(tauriBridge.listen<string[]>('open-cdb-paths', (event) => {
-        if (listeners.disposed) return;
-        void handleExternalOpenPaths(event.payload);
-      }));
-
-      listeners.add(tauriBridge.listen<DragDropPayload>(tauriBridge.TauriEvent.DRAG_DROP, (event) => {
-        if (listeners.disposed) return;
-        clearFileDragState();
-        void handleExternalOpenPaths(event.payload?.paths ?? []);
-      }));
-
-      listeners.add(tauriBridge.listen<DragDropPayload>(tauriBridge.TauriEvent.DRAG_ENTER, (event) => {
-        if (listeners.disposed) return;
-        updateFileDragState(event.payload?.paths ?? []);
-      }));
-
-      listeners.add(tauriBridge.listen(tauriBridge.TauriEvent.DRAG_LEAVE, () => {
-        if (listeners.disposed) return;
-        clearFileDragState();
-      }));
     }
+
+    listeners.add(host.events.listen('open-cdb-paths', (paths) => {
+      if (listeners.disposed) return;
+      void handleExternalOpenPaths(paths);
+    }));
+
+    listeners.add(host.events.listen('file-drop', (payload) => {
+      if (listeners.disposed) return;
+      clearFileDragState();
+      void handleExternalOpenPaths(payload.paths);
+    }));
+
+    listeners.add(host.events.listen('file-drag-enter', (payload) => {
+      if (listeners.disposed) return;
+      updateFileDragState(payload.paths);
+    }));
+
+    listeners.add(host.events.listen('file-drag-leave', () => {
+      if (listeners.disposed) return;
+      clearFileDragState();
+    }));
 
     const handleWindowError = (event: ErrorEvent) => {
       void writeErrorLog({
@@ -449,13 +479,13 @@ export function createShellLayoutController() {
         error: preloadEvent.payload ?? 'Unknown preload error',
       });
 
-      if (sessionStorage.getItem(PRELOAD_RETRY_KEY) === '1') {
-        sessionStorage.removeItem(PRELOAD_RETRY_KEY);
+      if (safeSessionStorage.getItem(PRELOAD_RETRY_KEY) === '1') {
+        safeSessionStorage.removeItem(PRELOAD_RETRY_KEY);
         showToast('Resource preload failed. Please reopen the current page.', 'error');
         return;
       }
 
-      sessionStorage.setItem(PRELOAD_RETRY_KEY, '1');
+      safeSessionStorage.setItem(PRELOAD_RETRY_KEY, '1');
       window.location.reload();
     };
 
@@ -475,7 +505,7 @@ export function createShellLayoutController() {
       isClosingWindow = true;
       try {
         if (hasDirtyWorkspaceDocuments(workspaceState.documents)) {
-          const confirmed = await tauriBridge.ask(buildAppCloseConfirmationMessage(), {
+          const confirmed = await host.dialogs.confirm(buildAppCloseConfirmationMessage(), {
             title: String(get(_)('editor.unsaved_close_title')),
             kind: 'warning',
           });
@@ -483,7 +513,7 @@ export function createShellLayoutController() {
         }
         await closeDocumentsForWindowExit(documentRuntime, flushAllWorkspaceMetadataSaves);
         isForceClosingWindow = true;
-        await getCurrentWindow().close();
+        await host.window.close();
       } catch (error) {
         isForceClosingWindow = false;
         showToast(String(error), 'error');
@@ -494,7 +524,7 @@ export function createShellLayoutController() {
     };
 
     const preloadRetryResetTimer = window.setTimeout(() => {
-      sessionStorage.removeItem(PRELOAD_RETRY_KEY);
+      safeSessionStorage.removeItem(PRELOAD_RETRY_KEY);
     }, 8000);
 
     window.addEventListener('keydown', handleGlobalKeydown);
@@ -503,9 +533,8 @@ export function createShellLayoutController() {
     window.addEventListener('unhandledrejection', handleUnhandledRejection);
     window.addEventListener('beforeunload', handleBeforeUnload);
     window.addEventListener('vite:preloadError', handlePreloadError as EventListener);
-    if (tauriBridge.isTauri()) {
-      const appWindow = getCurrentWindow();
-      listeners.add(appWindow.onCloseRequested(handleWindowCloseRequested));
+    if (host.kind === 'tauri') {
+      listeners.add(host.window.onCloseRequested(handleWindowCloseRequested));
     }
 
     return () => {

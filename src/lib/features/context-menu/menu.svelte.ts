@@ -9,8 +9,46 @@ export type ContextMenuItem = {
   action: () => unknown | Promise<unknown>;
 } | null;
 
-type Menu = { token: symbol; x: number; y: number; items: ContextMenuItem[]; owner: HTMLElement | null };
+export type MenuAnchor =
+  | { kind: 'pointer'; x: number; y: number; owner?: HTMLElement | null }
+  | { kind: 'element'; element: HTMLElement };
+
+type Menu = {
+  token: symbol;
+  x: number;
+  y: number;
+  title?: string;
+  items: ContextMenuItem[];
+  owner: HTMLElement | null;
+};
+
 export const contextMenuState = $state<{ current: Menu | null }>({ current: null });
+
+export function openMenu(anchor: MenuAnchor, items: ContextMenuItem[], title?: string) {
+  const token = Symbol('context-menu');
+  if (anchor.kind === 'element') {
+    const bounds = anchor.element.getBoundingClientRect();
+    contextMenuState.current = {
+      token,
+      items,
+      title,
+      owner: anchor.element,
+      x: bounds.left,
+      y: bounds.bottom,
+    };
+    return token;
+  }
+
+  contextMenuState.current = {
+    token,
+    items,
+    title,
+    owner: anchor.owner ?? null,
+    x: anchor.x,
+    y: anchor.y,
+  };
+  return token;
+}
 
 export function openContextMenu(event: MouseEvent, items: ContextMenuItem[]) {
   event.preventDefault();
@@ -19,13 +57,15 @@ export function openContextMenu(event: MouseEvent, items: ContextMenuItem[]) {
   const owner = target?.closest<HTMLElement>('button, input, textarea, [tabindex="0"], [contenteditable="true"]')
     ?? document.activeElement as HTMLElement | null;
   const bounds = owner?.getBoundingClientRect();
-  const token = Symbol('context-menu');
-  contextMenuState.current = {
-    token, items, owner,
-    x: event.clientX || bounds?.left || 0,
-    y: event.clientY || bounds?.bottom || 0,
-  };
-  return token;
+  return openMenu(
+    {
+      kind: 'pointer',
+      x: event.clientX || bounds?.left || 0,
+      y: event.clientY || bounds?.bottom || 0,
+      owner,
+    },
+    items,
+  );
 }
 
 export function updateContextMenu(token: symbol, items: ContextMenuItem[]) {

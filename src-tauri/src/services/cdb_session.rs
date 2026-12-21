@@ -7,9 +7,9 @@ use crate::{
     models::cdb::{CardDto, OpenCdbTabResponse},
     repository::cdb as cdb_repository,
     session::cdb::{
-        app_temp_dir, basename, build_temp_path_in_dir, canonicalize_path, ensure_parent_dir,
-        remove_session, replace_session, with_session_meta, CdbSessionMeta, OpenCdbSessions,
-        TemporaryCdbFile,
+        app_temp_dir, basename, build_temp_path_in_dir, canonicalize_path,
+        clear_readonly_attribute, ensure_parent_dir, remove_session, replace_session,
+        with_session_meta, CdbSessionMeta, OpenCdbSessions, TemporaryCdbFile,
     },
 };
 
@@ -57,6 +57,11 @@ pub fn save_cdb_tab_to(
             .unwrap_or(Path::new("."));
         let staged = TemporaryCdbFile(build_temp_path_in_dir(parent, ".dataeditory-save")?);
         fs::copy(&session.working_path, &staged.0).map_err(|err| err.to_string())?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&staged.0)
+            .and_then(|file| file.sync_all())
+            .map_err(|err| err.to_string())?;
         fs::rename(&staged.0, target_path).map_err(|err| err.to_string())?;
         *source_path = canonicalize_path(&target);
         Ok(target)
@@ -111,6 +116,7 @@ pub(crate) fn open_cdb_tab_in_dir(
     let working_copy = TemporaryCdbFile(temp_path.clone());
     ensure_parent_dir(&temp_path)?;
     fs::copy(&original_path, &temp_path).map_err(|err| err.to_string())?;
+    clear_readonly_attribute(&temp_path);
 
     let cdb = cdb_repository::open_cdb(&temp_path)?;
     let response = build_open_response(&original_path, &cdb)?;
@@ -518,6 +524,58 @@ mod tests {
         assert!(acquired_session && map_available);
         drop(held);
         close_cdb_tab(&sessions, "A".into()).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn clear_all_sessions_drops_and_removes_every_working_copy() {
+        let root = make_temp_dir("clear-all");
+        let session_dir = root.join("sessions");
+        let sessions = make_sessions();
+
+        create_unsaved_cdb_tab_in_dir(&sessions, &session_dir, "A".into(), vec![]).unwrap();
+        create_unsaved_cdb_tab_in_dir(&sessions, &session_dir, "B".into(), vec![]).unwrap();
+        assert_eq!(fs::read_dir(&session_dir).unwrap().count(), 2);
+
+        crate::session::cdb::clear_all_sessions(&sessions);
+
+        assert_eq!(fs::read_dir(&session_dir).unwrap().count(), 0);
+        assert!(sessions.0.lock().unwrap().is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn opening_readonly_cdb_creates_writable_and_cleanable_working_copy() {
+        let root = make_temp_dir("readonly-source");
+        let session_dir = root.join("sessions");
+        let source_path = root.join("readonly.cdb");
+        cdb_repository::recreate_cdb_with_cards(&source_path, &[sample_card(100, "Alpha")])
+            .unwrap();
+        let mut perms = fs::metadata(&source_path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&source_path, perms).unwrap();
+
+        let sessions = make_sessions();
+        open_cdb_tab_in_dir(
+            &sessions,
+            &session_dir,
+            "tab-ro".to_string(),
+            source_path.to_string_lossy().to_string(),
+        )
+        .unwrap();
+
+        // Editing the working copy must succeed even when the source is read-only.
+        with_session_meta(&sessions, "tab-ro", |session| {
+            let mut cdb = session.cdb.lock().unwrap();
+            cdb.add_cards(&[sample_card(200, "Beta")])
+                .map_err(|err| err.to_string())
+        })
+        .unwrap();
+
+        close_cdb_tab(&sessions, "tab-ro".to_string()).unwrap();
+        assert_eq!(fs::read_dir(&session_dir).unwrap().count(), 0);
+
+        clear_readonly_attribute(&source_path);
         fs::remove_dir_all(root).unwrap();
     }
 }

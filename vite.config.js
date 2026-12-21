@@ -6,6 +6,7 @@ import adapter from "@sveltejs/adapter-static";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
 import { sveltekit } from "@sveltejs/kit/vite";
+import { variantModulesPlugin } from "./scripts/vite-variant-plugin.mjs";
 
 const DEFAULT_DEV_HOST = "127.0.0.1";
 const DEFAULT_DEV_PORT = 43127;
@@ -13,6 +14,7 @@ const host = globalThis.process?.env?.TAURI_DEV_HOST || DEFAULT_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [
+    variantModulesPlugin(),
     {
       name: "isolate-dev-server-cache",
       apply: "serve",

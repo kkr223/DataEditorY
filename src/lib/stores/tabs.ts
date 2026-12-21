@@ -1,14 +1,16 @@
 import { writable, get, derived } from 'svelte/store';
 import { _ } from 'svelte-i18n';
+import { host } from '#lib/platform/host/index.ts';
 import type { CardDataEntry, DbWorkspaceState, SearchFilters } from '#lib/types/index.ts';
 import { DEFAULT_SEARCH_FILTERS } from '#lib/types/index.ts';
-import { tauriBridge } from '#lib/infrastructure/tauri/index.ts';
 import { pushRecentCdbEntry } from './recentHistory';
 import { parseCachedFiltersJson, clearSourceFilterCacheForTab, refreshCachedSearchForTab } from './search';
 import { documentRuntime } from '#lib/platform/appRuntime.ts';
 import { CARD_COLLECTION_TYPE } from '#lib/modules/card/index.ts';
 import { CDB_PROVIDER_ID } from '#lib/modules/cdb/index.ts';
 import { getCdbPathIdentity } from '#lib/core/workspace/cdbPathIdentity.ts';
+import { basename } from '#lib/core/path.ts';
+import { initializeWorkspaceMetadataForNewCdb } from '#lib/features/workspace-metadata/state.svelte.ts';
 import { writeErrorLog } from '#lib/utils/errorLog.ts';
 import { showToast } from './toast.svelte';
 import {
@@ -117,7 +119,7 @@ async function openCdbAtPath(selected: string): Promise<string | null> {
       const document = await documentRuntime.openSource({
         uri: selected,
         path: selected,
-        name: selected.split(/[\\/]/).pop() || 'unknown.cdb',
+        name: basename(selected) || 'unknown.cdb',
       });
       pushRecentCdbEntry({ path: selected, name: document.title });
       return document.id;
@@ -139,7 +141,7 @@ export async function openCdbPath(path: string): Promise<string | null> {
 }
 
 export async function openCdbFile(): Promise<string | null> {
-  const selected = await tauriBridge.open({
+  const selected = await host.dialogs.open({
     multiple: false,
     filters: [{
       name: 'YGOPro CDB Database',
@@ -177,14 +179,20 @@ async function createCdbAtPath(selected: string): Promise<string | null> {
       const document = await documentRuntime.createDocument({
         typeId: CARD_COLLECTION_TYPE,
         providerId: CDB_PROVIDER_ID,
-        title: selected.split(/[\\/]/).pop() || 'Untitled.cdb',
+        title: basename(selected) || 'Untitled.cdb',
         initialData: [],
         destination: {
           uri: selected,
           path: selected,
-          name: selected.split(/[\\/]/).pop() || 'Untitled.cdb',
+          name: basename(selected) || 'Untitled.cdb',
         },
       }, { activate: false });
+      try {
+        await initializeWorkspaceMetadataForNewCdb(selected);
+      } catch (error) {
+        await documentRuntime.close(document.id, true);
+        throw error;
+      }
       if (documentRuntime.snapshot.activeDocumentId === previousActiveId) {
         documentRuntime.activate(document.id);
       }
@@ -207,7 +215,7 @@ export function createCdbFile(path?: string): Promise<string | null> {
 
   const request = (async () => {
     try {
-      const selected = await tauriBridge.save({
+      const selected = await host.dialogs.save({
         title: 'Create New CDB',
         filters: [{ name: 'YGOPro CDB Database', extensions: ['cdb'] }],
       });
@@ -240,13 +248,6 @@ export async function closeTab(tabId: string) {
   return true;
 }
 
-export async function saveCdbFile(): Promise<boolean> {
-  const tab = get(activeTab);
-  if (!tab) return false;
-
-  return saveCdbTab(tab.id);
-}
-
 export async function saveCdbTab(tabId: string): Promise<boolean> {
   const tab = get(tabs).find((item) => item.id === tabId);
   if (!tab) return false;
@@ -260,40 +261,10 @@ export async function saveCdbTab(tabId: string): Promise<boolean> {
   }
 }
 
-export function getCachedCards(): CardDataEntry[] {
-  const tab = get(activeTab);
-  return tab ? tab.cachedCards : [];
-}
-
-export function getCachedTotal(): number {
-  const tab = get(activeTab);
-  return tab ? tab.cachedTotal : 0;
-}
-
-export function getCachedPage(): number {
-  const tab = get(activeTab);
-  return tab ? tab.cachedPage : 1;
-}
-
 export function getCachedFilters(): SearchFilters {
   const tab = get(activeTab);
   if (!tab) return { ...DEFAULT_SEARCH_FILTERS };
   return parseCachedFiltersJson(tab.cachedFilters);
-}
-
-export function getCachedSelectedIds(): number[] {
-  const tab = get(activeTab);
-  return tab ? [...tab.cachedSelectedIds] : [];
-}
-
-export function getCachedSelectedId(): number | null {
-  const tab = get(activeTab);
-  return tab ? tab.cachedSelectedId : null;
-}
-
-export function getCachedSelectionAnchorId(): number | null {
-  const tab = get(activeTab);
-  return tab ? tab.cachedSelectionAnchorId : null;
 }
 
 export function cacheActiveTabSelection(selectedIds: number[], selectedId: number | null, selectionAnchorId: number | null) {
@@ -318,19 +289,6 @@ export function hasUnsavedChanges(tabId: string | null = get(activeTabId)): bool
   if (!tabId) return false;
   const tab = get(tabs).find((item) => item.id === tabId);
   return tab?.isDirty ?? false;
-}
-
-export function markTabDirty(tabId: string, isDirty = true) {
-  tabs.update((currentTabs) =>
-    currentTabs.map((tab) => (tab.id === tabId ? { ...tab, isDirty } : tab))
-  );
-}
-
-export function markActiveTabDirty(isDirty = true) {
-  const tabId = get(activeTabId);
-  if (!tabId) return;
-
-  markTabDirty(tabId, isDirty);
 }
 
 export function hasUndoableAction(): boolean {
@@ -395,7 +353,7 @@ export async function saveCdbTabAs(tabId: string, path: string): Promise<boolean
   }
 
   try {
-    const name = targetPath.split(/[\\/]/).pop() || tab.name;
+    const name = basename(targetPath) || tab.name;
     const sourcePath = tab.path;
     const saved = await documentRuntime.save(tab.id, {
       uri: targetPath,

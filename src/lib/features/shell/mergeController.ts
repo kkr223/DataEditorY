@@ -1,6 +1,6 @@
 import { get, fromStore } from 'svelte/store';
 import { _ } from 'svelte-i18n';
-import { tauriBridge } from '#lib/infrastructure/tauri/index.ts';
+import { host } from '#lib/platform/host/index.ts';
 import {
   type AnalyzeCdbMergeResponse,
   type MergeSourceItem,
@@ -8,11 +8,16 @@ import {
 import { activeTab, openCdbPath, tabs } from '#lib/stores/db.ts';
 import { showToast } from '#lib/stores/toast.svelte.ts';
 import { writeErrorLog } from '#lib/utils/errorLog.ts';
+import { basename, dirname } from '#lib/core/path.ts';
 import {
   buildMergeAnalysisKey,
   isNewOutputPath,
 } from '#lib/features/shell/dialogsHelpers.ts';
 import { activateWorkspaceDocument } from '#lib/application/workspace/commandBus.ts';
+import { saveWorkspaceDocument } from '#lib/application/workspace/commandBus.ts';
+import { workspaceState } from '#lib/core/workspace/store.svelte.ts';
+import { getCdbPathIdentity } from '#lib/core/workspace/cdbPathIdentity.ts';
+import { commitWorkspaceCardDraft } from '#lib/modules/card/workbench/cardDraftWorkspaceState.svelte.ts';
 import { startTask } from '#lib/native/taskApi.ts';
 import { appendWorkspaceTaskHistoryForPath } from '#lib/modules/card/workbench/workspaceMetadataState.svelte.ts';
 
@@ -21,6 +26,20 @@ const tabsState = fromStore(tabs);
 
 function t(key: string, options?: Record<string, unknown>) {
   return String(get(_)(key, options as never));
+}
+
+function formatMergeErrorToast(baseMessage: string, error: unknown) {
+  const raw = error instanceof Error
+    ? error.message
+    : typeof error === 'string'
+      ? error
+      : '';
+  const detail = raw.trim().replace(/\s+/g, ' ');
+  if (!detail) {
+    return baseMessage;
+  }
+  const clipped = detail.length > 180 ? `${detail.slice(0, 177)}...` : detail;
+  return `${baseMessage}: ${clipped}`;
 }
 
 type MergeDialogState = {
@@ -40,11 +59,6 @@ type EnqueueBackgroundTaskInput = {
   run: () => Promise<void>;
 };
 
-function basename(path: string) {
-  const parts = path.split(/[/\\]/);
-  return parts[parts.length - 1] || path;
-}
-
 export function createMergeController(
   state: MergeDialogState,
   enqueueBackgroundTask: (input: EnqueueBackgroundTaskInput) => void,
@@ -54,7 +68,7 @@ export function createMergeController(
       ? [{
           path: activeTabState.current.path,
           name: basename(activeTabState.current.path),
-          projectDir: activeTabState.current.path.replace(/[\\/][^\\/]+$/, ''),
+          projectDir: dirname(activeTabState.current.path),
           cardTotal: undefined,
         }]
       : [];
@@ -70,6 +84,33 @@ export function createMergeController(
     state.mergeAnalysisKey = '';
   }
 
+  /**
+   * Merge reads source files from disk, so open workspaces with unsaved
+   * changes must be committed and saved first or their edits would be
+   * silently excluded from the merged database.
+   */
+  async function ensureMergeSourcesSaved(sourcePaths: string[]) {
+    const identities = new Set(sourcePaths.map((path) => getCdbPathIdentity(path)));
+    const affected = workspaceState.documents.filter(
+      (document) => document.kind === 'db'
+        && identities.has(getCdbPathIdentity(document.source.path)),
+    );
+    for (const document of affected) {
+      await commitWorkspaceCardDraft(document.id);
+      if (!document.dirty) continue;
+      const confirmed = await host.dialogs.confirm(
+        t('editor.merge_unsaved_source_confirm', { values: { name: document.title } }),
+        { title: t('editor.merge_unsaved_title'), kind: 'warning' },
+      );
+      if (!confirmed) return false;
+      if (!(await saveWorkspaceDocument(document.id))) {
+        showToast(t('editor.save_failed'), 'error');
+        return false;
+      }
+    }
+    return true;
+  }
+
   function upsertMergeSources(items: MergeSourceItem[]) {
     const existingPaths = new Set(state.mergeSources.map((item) => item.path));
     const nextItems = items.filter((item) => !existingPaths.has(item.path));
@@ -82,7 +123,7 @@ export function createMergeController(
   }
 
   async function pickMergeFiles() {
-    const selected = await tauriBridge.open({
+    const selected = await host.dialogs.open({
       multiple: true,
       filters: [{ name: 'YGOPro CDB Database', extensions: ['cdb'] }],
     });
@@ -95,13 +136,13 @@ export function createMergeController(
     upsertMergeSources(paths.map((path) => ({
       path,
       name: basename(path),
-      projectDir: path.replace(/[\\/][^\\/]+$/, ''),
+      projectDir: dirname(path),
       cardTotal: undefined,
     })));
   }
 
   async function pickMergeFolder() {
-    const selected = await tauriBridge.open({
+    const selected = await host.dialogs.open({
       directory: true,
       multiple: false,
     });
@@ -128,7 +169,7 @@ export function createMergeController(
         error,
         extra: { directoryPath: selected },
       });
-      showToast(t('editor.merge_cdb_collect_failed'), 'error');
+      showToast(formatMergeErrorToast(t('editor.merge_cdb_collect_failed'), error), 'error', 5000);
     } finally {
       state.isCollectingMergeSources = false;
     }
@@ -215,7 +256,7 @@ export function createMergeController(
           includeScripts: state.mergeIncludeScripts,
         },
       });
-      showToast(t('editor.merge_cdb_analyze_failed'), 'error');
+      showToast(formatMergeErrorToast(t('editor.merge_cdb_analyze_failed'), error), 'error', 5000);
     } finally {
       state.isAnalyzingMerge = false;
     }
@@ -237,7 +278,7 @@ export function createMergeController(
       }
     }
 
-    const outputPath = await tauriBridge.save({
+    const outputPath = await host.dialogs.save({
       filters: [{ name: 'YGOPro CDB Database', extensions: ['cdb'] }],
       defaultPath: 'merged.cdb',
     });
@@ -245,6 +286,9 @@ export function createMergeController(
       return;
     }
 
+    if (!(await ensureMergeSourcesSaved(sourcePaths))) {
+      return;
+    }
     const includeImages = state.mergeIncludeImages;
     const includeScripts = state.mergeIncludeScripts;
     state.isMergingCdb = true;
@@ -252,33 +296,15 @@ export function createMergeController(
       enqueueBackgroundTask({
         task: 'merge',
         run: async () => {
+          let result: { outputPath: string };
           try {
-            const result = await startTask({
+            result = await startTask({
               kind: 'merge.execute',
               sourcePaths,
               outputPath,
               includeImages,
               includeScripts,
             }) as { outputPath: string };
-            await appendWorkspaceTaskHistoryForPath(result.outputPath, {
-              kind: 'merge.execute',
-              label: 'CDB merge',
-              summary: {
-                sourcePaths,
-                includeImages,
-                includeScripts,
-              },
-            });
-            if (!isNewOutputPath(result.outputPath, tabsState.current.map((tab) => tab.path))) {
-              showToast(t('editor.background_merge_completed'), 'success', 4200);
-              return;
-            }
-
-            const openedId = await openCdbPath(result.outputPath);
-            if (openedId) {
-              activateWorkspaceDocument(openedId);
-            }
-            showToast(t('editor.background_merge_completed'), 'success', 4200);
           } catch (error) {
             console.error('Failed to merge cdb', error);
             void writeErrorLog({
@@ -291,8 +317,38 @@ export function createMergeController(
                 mergeIncludeScripts: includeScripts,
               },
             });
-            showToast(t('editor.background_merge_failed'), 'error', 4200);
+            showToast(formatMergeErrorToast(t('editor.background_merge_failed'), error), 'error', 5600);
+            return;
           }
+
+          try {
+            await appendWorkspaceTaskHistoryForPath(result.outputPath, {
+              kind: 'merge.execute',
+              label: 'CDB merge',
+              summary: {
+                sourcePaths,
+                includeImages,
+                includeScripts,
+              },
+            });
+          } catch (error) {
+            console.warn('Failed to append merge task history', error);
+          }
+
+          if (!isNewOutputPath(result.outputPath, tabsState.current.map((tab) => tab.path))) {
+            showToast(t('editor.background_merge_completed'), 'success', 4200);
+            return;
+          }
+
+          try {
+            const openedId = await openCdbPath(result.outputPath);
+            if (openedId) {
+              activateWorkspaceDocument(openedId);
+            }
+          } catch (error) {
+            console.warn('Merged CDB succeeded but failed to open output automatically', error);
+          }
+          showToast(t('editor.background_merge_completed'), 'success', 4200);
         },
       });
     } finally {

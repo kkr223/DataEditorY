@@ -1,6 +1,6 @@
-import { tauriBridge } from '#lib/infrastructure/tauri/index.ts';
+import { host } from '#lib/platform/host/index.ts';
 import { importCardImageFile, readImageFile } from '#lib/native/assetApi.ts';
-import { toMediaProtocolSrc } from '#lib/utils/mediaProtocol.ts';
+import { dirname, join } from '#lib/core/path.ts';
 
 const BASE64_CHUNK_SIZE = 0x8000;
 
@@ -13,16 +13,23 @@ export function cardImageBytesToDataUrl(bytes: ArrayLike<number>) {
   return `data:image/jpeg;base64,${btoa(binary)}`;
 }
 
-export async function getPicsDir(cdbPath: string) {
-  const cdbDir = await tauriBridge.dirname(cdbPath);
-  return tauriBridge.join(cdbDir, 'pics');
+export function getPicsDir(cdbPath: string) {
+  return join(dirname(cdbPath), 'pics');
 }
 
-export async function resolveCardImageSrc(cdbPath: string, code: number, bustCache = false) {
-  const picsDir = await getPicsDir(cdbPath);
-  const picPath = await tauriBridge.join(picsDir, `${code}.jpg`);
+/** Builds a pics path without an IPC round trip per card. */
+export function cardImagePathFromPicsDir(picsDir: string, code: number) {
+  return join(picsDir, `${code}.jpg`);
+}
 
-  if (bustCache && tauriBridge.isTauri()) {
+export async function resolveCardImageSrcFromPicsDir(
+  picsDir: string,
+  code: number,
+  bustCache = false,
+) {
+  const picPath = cardImagePathFromPicsDir(picsDir, code);
+
+  if (bustCache && host.kind === 'tauri') {
     try {
       return cardImageBytesToDataUrl(await readImageFile(picPath));
     } catch {
@@ -30,7 +37,11 @@ export async function resolveCardImageSrc(cdbPath: string, code: number, bustCac
     }
   }
 
-  return toMediaProtocolSrc(picPath, bustCache ? Date.now() : undefined);
+  return host.media.toDisplayUrl(picPath, bustCache ? Date.now() : undefined);
+}
+
+export async function resolveCardImageSrc(cdbPath: string, code: number, bustCache = false) {
+  return resolveCardImageSrcFromPicsDir(getPicsDir(cdbPath), code, bustCache);
 }
 
 export async function importCardImage(input: {
@@ -41,8 +52,8 @@ export async function importCardImage(input: {
   maxHeight?: number;
   quality?: number;
 }) {
-  const picsDir = await getPicsDir(input.cdbPath);
-  const picPath = await tauriBridge.join(picsDir, `${input.cardCode}.jpg`);
+  const picsDir = getPicsDir(input.cdbPath);
+  const picPath = join(picsDir, `${input.cardCode}.jpg`);
   await importCardImageFile({
     src: input.sourcePath,
     dest: picPath,

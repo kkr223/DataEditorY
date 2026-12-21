@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { registerCardDraftCommitter } from "#lib/modules/card/workbench/cardDraftWorkspaceState.svelte.ts";
+  import { bundledResourceUrl } from "#lib/core/bundledResources.ts";
+  import { registerCardDraftCommitter, registerCardDraftUndoReader } from "#lib/modules/card/workbench/cardDraftWorkspaceState.svelte.ts";
   import { onDestroy, onMount, untrack } from "svelte";
   import { _ } from "svelte-i18n";
   import { activeTab, activeTabId, isDbLoaded, saveCdbTab, saveCdbTabAs } from "#lib/stores/db.ts";
@@ -42,20 +43,40 @@
   } from "#lib/modules/card/workbench/cardDraftWorkspaceState.svelte.ts";
   import { setWorkspaceLifecycleMetadata } from "#lib/application/workspace/lifecycle.ts";
 
+  export type CardEditorMobileState = {
+    cardName: string;
+    cardCode: number;
+    isDirty: boolean;
+    isEditingExisting: boolean;
+    selectedCardCount: number;
+    canDelete: boolean;
+    canUndoDraft: boolean;
+    isCommitting: boolean;
+    isDeleting: boolean;
+  };
+
+  let {
+    presentation = "desktop",
+    onMobileStateChange,
+  }: {
+    presentation?: "desktop" | "mobile";
+    onMobileStateChange?: (state: CardEditorMobileState) => void;
+  } = $props();
+
   const SETCODE_SLOT_INDICES = [0, 1, 2, 3] as const;
   const initialDraftCard = createEmptyCard();
 
   let editorRoot = $state<HTMLDivElement | null>(null);
   let draftCard = $state<CardDataEntry>(initialDraftCard);
   let originalCardCode = $state<number | null>(null);
-  let imageSrc = $state<string>("/resources/cover.jpg");
+  let imageSrc = $state<string>(bundledResourceUrl("cover.jpg"));
   let setcodeHexes = $state<string[]>(["", "", "", ""]);
   let popularSetcodes = $state<{ value: string; label: string }[]>([]);
   let imageRequestToken = 0;
   let isImagePreviewOpen = $state(false);
   let lastSyncedSelectedId: number | null = null;
   let lastLoadedCardSnapshot = $state("");
-  let lastDefaultCoverSrc = $state("/resources/cover.jpg");
+  let lastDefaultCoverSrc = $state(bundledResourceUrl("cover.jpg"));
   let isKeyboardNavigating = $state(false);
   let isCommittingDraft = $state(false);
   let isDeleting = $state(false);
@@ -115,6 +136,10 @@
   });
 
   const isEditingExisting = $derived(originalCardCode !== null);
+  // One serialization per draft change, shared by dirty checks, undo
+  // tracking and lifecycle registration instead of re-stringifying per effect.
+  const draftSnapshot = $derived(createCardSnapshot(draftCard));
+  const draftDirty = $derived(lifecycleController.isDraftDirty(draftSnapshot));
   const selectedCardCount = $derived(editorState.selectedIds.length);
   const canDelete = $derived(selectedCardCount > 0 || isEditingExisting);
   const isLink = $derived((draftCard.type & 0x4000000) !== 0);
@@ -209,7 +234,7 @@
   }
 
   function isDraftDirty() {
-    return lifecycleController.isDraftDirty();
+    return draftDirty;
   }
 
   function persistBoundWorkspaceDraft() {
@@ -292,11 +317,16 @@
     });
   });
 
+  $effect(() => {
+    const tabId = $activeTabId;
+    if (!tabId) return;
+    return registerCardDraftUndoReader(tabId, () => draftUndoHistory.length > 1);
+  });
+
   async function confirmDiscardDraftForKeyboardNavigation() {
     if (!isDraftDirty()) return true;
     return Boolean(await handleModify());
   }
-
   async function handleSaveWorkspace(destinationPath?: string) {
     const tabId = $activeTabId;
     const sourcePath = $activeTab?.path;
@@ -312,6 +342,10 @@
     // The global shortcut listener may already have handled this event (for
     // example by dispatching undo-draft). Do not handle the same keydown twice.
     if (event.defaultPrevented) return;
+    // Hidden surface: another workbench pane owns the keyboard.
+    if (editorRoot?.closest('.hidden')) return;
+    // A modal dialog owns keyboard input while it is open.
+    if (document.querySelector('[aria-modal="true"]')) return;
     if (isShortcutEvent('cardEditor.undoDraft', event, appSettingsState.values.shortcutBindings) && !isImagePreviewOpen && isCardEditorShortcutTarget(event.target) && !isNativeTextUndoTarget(event.target)) {
       if (handleDraftUndo()) event.preventDefault();
       return;
@@ -432,12 +466,28 @@
     }
   }
 
-  function handleNewCard() {
+  async function confirmOrCommitDirtyDraft() {
+    if (!$isDbLoaded || !$activeTabId || !isDraftDirty()) return true;
+    return Boolean(await handleModify());
+  }
+
+  async function handleNewCardRequest() {
+    if (!(await confirmOrCommitDirtyDraft())) return;
     clearSelection();
     lifecycleController.handleNewCard();
   }
 
+  function handleNewCard() {
+    void handleNewCardRequest();
+  }
+
   async function runSearchFromDraft() {
+    if (!$isDbLoaded) return;
+    if (originalCardCode === null) {
+      // A blank/new draft used as a DEX-style search query should not stay dirty
+      // and block subsequent card selection or buttons with a missing-passcode error.
+      lastLoadedCardSnapshot = createCardSnapshot(draftCard);
+    }
     await handleSearchFromDraft({
       isDbLoaded: $isDbLoaded,
       draftCard,
@@ -449,6 +499,7 @@
   }
 
   async function runResetSearch() {
+    if (!(await confirmOrCommitDirtyDraft())) return;
     await handleResetSearch({ isDbLoaded: $isDbLoaded, runReset: handleReset, clearSelection, resetDraftCard: lifecycleController.resetDraftCard });
   }
 
@@ -492,6 +543,36 @@
     showToast($_(ok ? "editor.save_success" : "editor.save_failed"), ok ? "success" : "error");
   }
 
+  export async function commitDraft() {
+    if (!isDraftDirty()) return true;
+    return Boolean(await handleModify());
+  }
+
+  export const mobileActions = {
+    modify: () => handleModify(),
+    saveAs: () => handleSaveAs(),
+    remove: () => handleDelete(),
+    newCard: () => handleNewCard(),
+    save: () => handleSave(),
+    undoDraft: () => handleDraftUndo(),
+    searchFromDraft: () => runSearchFromDraft(),
+    resetSearch: () => runResetSearch(),
+  };
+
+  $effect(() => {
+    onMobileStateChange?.({
+      cardName: draftCard.name ?? "",
+      cardCode: Number(draftCard.code ?? 0),
+      isDirty: draftDirty,
+      isEditingExisting,
+      selectedCardCount,
+      canDelete,
+      canUndoDraft: draftUndoHistory.length > 1,
+      isCommitting: isCommittingDraft,
+      isDeleting,
+    });
+  });
+
   $effect.pre(() => {
     const nextWorkspaceId = $activeTabId;
     if (nextWorkspaceId === boundWorkspaceId) return;
@@ -520,6 +601,7 @@
       suspendDraftUndoTracking,
       trackedDraftSnapshot,
       draftUndoHistory,
+      snapshot: draftSnapshot,
       setTrackedDraftSnapshot: (snapshot) => {
         trackedDraftSnapshot = snapshot;
       },
@@ -604,13 +686,16 @@
   $effect(() => {
     const pending = aiProposalApplicationState.pendingCardDraftPatch;
     if (!pending) return;
+    // Keep the patch pending rather than consuming-and-dropping it when the
+    // draft has uncommitted edits.
+    if (isDraftDirty()) return;
 
     const consumed = consumeAiCardDraftPatch(pending.id, {
       workspaceId: $activeTabId ?? '',
       cardCode: Number(editorState.selectedId ?? 0),
       revision: documentRuntime.getDocument($activeTabId ?? '')?.revision ?? -1,
     });
-    if (!consumed || isDraftDirty()) return;
+    if (!consumed) return;
 
     const nextCard = cloneEditableCard({
       ...draftCard,
@@ -647,10 +732,13 @@
 
 {#if $isDbLoaded}
   <div class="editor-area" bind:this={editorRoot}>
-    <CardEditorHeader {draftCard} saveLabel={$_("editor.save_db")} idLabel={$_("editor.id")} aliasLabel={$_("editor.alias")} nameLabel={$_("editor.name")} newCardLabel={$_("editor.new_card")} onSave={handleSave} onNewCard={handleNewCard} />
+    {#if presentation === "desktop"}
+      <CardEditorHeader {draftCard} saveLabel={$_("editor.save_db")} idLabel={$_("editor.id")} aliasLabel={$_("editor.alias")} nameLabel={$_("editor.name")} newCardLabel={$_("editor.new_card")} onSave={handleSave} onNewCard={handleNewCard} />
+    {/if}
 
     <CardEditorForm
-      {draftCard}
+      bind:draftCard
+      {presentation}
       {imageSrc}
       imageAriaLabel={$_("editor.card_image_picker_aria")}
       imageTitle={$_("editor.card_image_picker_title")}
@@ -662,6 +750,9 @@
       {popularSetcodes}
       {popularSetcodeValues}
       customSetcodeLabel={$_("editor.custom")}
+      idLabel={$_("editor.id")}
+      aliasLabel={$_("editor.alias")}
+      nameLabel={$_("editor.name")}
       licenseLabel={$_("editor.license")}
       attributeLabel={$_("editor.attribute")}
       raceLabel={$_("editor.race")}
@@ -677,7 +768,9 @@
       scaleLeftLabel={$_("editor.scale_left")}
       scaleRightLabel={$_("editor.scale_right")}
       hintsLabel={$_("editor.hints")}
-      onImageClick={imageInteractionController.handleImageClick}
+      onImageClick={presentation === "mobile"
+        ? () => { isImagePreviewOpen = true; }
+        : imageInteractionController.handleImageClick}
       onImageDoubleClick={imageInteractionController.handleImageDoubleClick}
       onImageError={lifecycleController.handleImageError}
       onSetcodeSelectChange={handleSetcodeSelectChange}
@@ -686,30 +779,32 @@
       onUpdateDraftScale={updateDraftScale}
     />
 
-    <CardEditorFooter
-      {isEditingExisting}
-      canDelete={canDelete && !isDeleting}
-      editingHint={$_("editor.editing_card", { values: { code: String(originalCardCode) } })}
-      newCardHint={$_("editor.new_card_hint")}
-      backgroundTaskLabel={backgroundTaskLabel}
-      backgroundTaskProgressText={backgroundTaskProgressText}
-      backgroundQueuedCount={backgroundQueuedCount}
-      resetSearchLabel={$_("editor.reset_search")}
-      newCardLabel={$_("editor.new_card")}
-      searchLabel={$_("editor.search_from_draft")}
-      saveAsLabel={$_("editor.save_as")}
-      modifyLabel={$_("editor.modify")}
-      deleteLabel={selectedCardCount > 1
-        ? $_("editor.delete_selected", { values: { count: String(selectedCardCount) } })
-        : $_("editor.delete")}
-      {extensionActions}
-      onNewCard={handleNewCard}
-      onResetSearch={runResetSearch}
-      onSearch={() => dispatchAppShortcut("search-from-draft")}
-      onSaveAs={handleSaveAs}
-      onModify={handleModify}
-      onDelete={handleDelete}
-    />
+    {#if presentation === "desktop"}
+      <CardEditorFooter
+        {isEditingExisting}
+        canDelete={canDelete && !isDeleting}
+        editingHint={$_("editor.editing_card", { values: { code: String(originalCardCode) } })}
+        newCardHint={$_("editor.new_card_hint")}
+        backgroundTaskLabel={backgroundTaskLabel}
+        backgroundTaskProgressText={backgroundTaskProgressText}
+        backgroundQueuedCount={backgroundQueuedCount}
+        resetSearchLabel={$_("editor.reset_search")}
+        newCardLabel={$_("editor.new_card")}
+        searchLabel={$_("editor.search_from_draft")}
+        saveAsLabel={$_("editor.save_as")}
+        modifyLabel={$_("editor.modify")}
+        deleteLabel={selectedCardCount > 1
+          ? $_("editor.delete_selected", { values: { count: String(selectedCardCount) } })
+          : $_("editor.delete")}
+        {extensionActions}
+        onNewCard={handleNewCard}
+        onResetSearch={runResetSearch}
+        onSearch={() => dispatchAppShortcut("search-from-draft")}
+        onSaveAs={handleSaveAs}
+        onModify={handleModify}
+        onDelete={handleDelete}
+      />
+    {/if}
   </div>
 {/if}
 

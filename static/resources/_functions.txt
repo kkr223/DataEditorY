@@ -1,5 +1,5 @@
 ###############################################
-# 最后更新时间：2026年6月26日14:54
+# 最后更新时间：2026年11月7日14:54
 # 使用的是 Fluorohydride 的源码版本
 # 脚本中用到的数据类型为以下几类：
 # int:		整数类型
@@ -431,6 +431,15 @@ SUMMON_INFO_REASON_PLAYER
 ●bool Card.IsAllTypes(Card c, int type)
 检查卡片 c 的类型是否完全等于类型 type
 例如：ttype==TYPE_SPELL+TYPE_QUICKPLAY+TYPE_FIELD ，那就是要判断卡片 c 是不是  速攻场地魔法(当然目前是不存在这种卡种)
+
+●int Card.GetCardType(Card c)
+返回卡片 c 的卡片类型
+
+●bool Card.IsCardType(Card c, int type)
+检查卡片 c 是否包含 type 之中任何卡片类型
+
+●bool Card.IsAllCardTypes(Card c, int type)
+检查卡片 c 是否包含 type 之中全部卡片类型
 
 ●bool Card.IsFusionType(Card c, int type)
 检查卡片 c 用作融合素材时是否属于类型 type （与IsType的区别在于对于魔陷区的怪兽卡，用其原本类型作判断）
@@ -3782,6 +3791,6 @@ end
 ●int aux.GetCappedXyzLevel(Card c)
 返回卡片 c 的等级。如果等级超过了 constant.lua 里定义的 MAX_XYZ_LEVEL ，就返回 MAX_XYZ_LEVEL(目前是4059)
 
-●void aux.AddBanishRedirect(Card c[, function condition])
+●void aux.AddBanishRedirect(Card c)
 为卡片 c 注册表侧表示的这张卡从场上离开的场合除外
 随风旅鸟②效果的效果注册

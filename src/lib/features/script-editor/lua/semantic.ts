@@ -803,13 +803,24 @@ function collectScopesAt(analysis: LuaSemanticAnalysis, position: LuaSemanticPos
         for (let index = 0; index < variables.length; index += 1) {
           const variable = variables[index];
           if (variable?.type !== 'Identifier') continue;
-          const targetScope = findRuntimeScope(scopes, String(variable.name ?? '')) ?? scopes[0];
-          const existing = targetScope.get(String(variable.name ?? ''));
-          if (!existing) continue;
-          targetScope.set(String(variable.name ?? ''), {
-            ...existing,
-            typeName: inferAssignedExpressionType(init, index, scopes, analysis),
-          });
+          const name = String(variable.name ?? '');
+          const targetScope = findRuntimeScope(scopes, name) ?? scopes[0];
+          const existing = targetScope.get(name);
+          const inferredType = inferAssignedExpressionType(init, index, scopes, analysis);
+          if (existing) {
+            targetScope.set(name, {
+              ...existing,
+              typeName: inferredType,
+            });
+          } else {
+            declareRuntimeBinding(
+              targetScope,
+              name,
+              'local',
+              rangeOf(variable, analysis.sourceLines),
+              inferredType,
+            );
+          }
         }
         continue;
       }

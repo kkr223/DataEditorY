@@ -16,7 +16,7 @@ Main area: Card / Script / Image / AI surface
 
 Top-level app tabs represent CDB workspaces only. Lua scripts, card images, and AI are surfaces under the active CDB and active card context.
 
-**Version**: 3.4.2
+**Version**: 3.6.2
 **Author**: kkr223
 **License**: MIT
 **Variants**: `base` (CDB editing + AI) | `extra` (+ card image maker)
@@ -107,7 +107,7 @@ Use AI
 
 4. **Working copy pattern** — Open CDBs are copied to temp storage. Mutations affect the working copy. Explicit save writes atomically to the original path.
 
-5. **Document host for CDB CRUD** — CDB search, card mutations, undo, and save operations go through `infrastructure/tauri/documentHost.ts` and `src-tauri/src/document_host/`.
+5. **Document host for CDB CRUD** — CDB search, card mutations, undo, and save operations go through the `DocumentHostTransport` (`src/lib/platform/transport/`, Tauri `invoke` or Web Worker) and `src-tauri/src/document_host/`.
 
 6. **Typed native APIs** — Frontend feature code should use `src/lib/native/*Api.ts` wrappers instead of direct scattered `invoke()` calls.
 
@@ -117,7 +117,7 @@ Use AI
 
 9. **Auditable AI proposals** — AI is workspace-level. Agent tools generate proposals instead of writing state directly. Review mode requires user confirmation; full access can auto-apply proposals through the same apply pipeline and logs.
 
-10. **Variant composition** — `scripts/run-variant-build.mjs` rewrites `src/lib/modules/active.ts` during builds. Do not manually edit `active.ts`.
+10. **Variant composition** — `APP_VARIANT` selects the module entry; the Vite `dey-variant-modules` plugin resolves `src/lib/modules/active.ts` to `base.ts`/`extra.ts`, and Tauri gets a generated `--config` override. Builds never rewrite tracked files.
 
 ## System Entry Points
 

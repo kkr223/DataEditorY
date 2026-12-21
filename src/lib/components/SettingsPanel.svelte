@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { _ } from 'svelte-i18n';
   import {
     clearWorkspaceLifecycleMetadata,
@@ -20,6 +20,8 @@
   } from '#lib/features/settings/useCases.ts';
   import SettingsCoverAndLog from '#lib/features/settings/components/SettingsCoverAndLog.svelte';
   import SettingsHeader from '#lib/features/settings/components/SettingsHeader.svelte';
+  import SettingsCardImageCard from '#lib/features/settings/components/SettingsCardImageCard.svelte';
+  import { documentRuntime } from '#lib/platform/appRuntime.ts';
   import SettingsPackageCard from '#lib/features/settings/components/SettingsPackageCard.svelte';
   import SettingsShortcutsCard from '#lib/features/settings/components/SettingsShortcutsCard.svelte';
   import SettingsTemplateCard from '#lib/features/settings/components/SettingsTemplateCard.svelte';
@@ -34,6 +36,9 @@
   let isHydrated = $state(false);
   let loadFailed = $state(false);
   let activeTab = $state<'general' | 'snippets' | 'shortcuts' | 'ai'>('general');
+  const hasLuaModule = documentRuntime.registry.modules.has('lua');
+  const hasAiModule = documentRuntime.registry.modules.has('ai');
+  const hasCardImageModule = documentRuntime.registry.modules.has('card-image');
   const settingsWorkbenchContext = $derived.by((): SettingsWorkbenchContext => ({
     form,
     t: (key, options) => $_(key, options as never),
@@ -74,9 +79,17 @@
     if (appSettingsState.loading || !appSettingsState.loaded) {
       return;
     }
+    const values = appSettingsState.values;
+    untrack(() => {
+      // Do not overwrite fields the user is editing when settings are reapplied
+      // (for example after changing the cover image).
+      if (isHydrated && isSettingsFormDirty(form, values)) {
+        return;
+      }
 
-    const nextState = hydrateSettingsForm(form, appSettingsState.values, { isHydrated });
-    isHydrated = nextState.isHydrated;
+      const nextState = hydrateSettingsForm(form, values, { isHydrated });
+      isHydrated = nextState.isHydrated;
+    });
   });
 
   $effect(() => {
@@ -120,20 +133,24 @@
       class:active={activeTab === 'general'}
       onclick={() => { activeTab = 'general'; }}
     >{$_('settings.tab_general')}</button>
+    {#if hasLuaModule}
     <button type="button" class="sp-tab" class:active={activeTab === 'snippets'}
       onclick={() => { activeTab = 'snippets'; }}>{$_('settings.tab_snippets')}</button>
+    {/if}
     <button
       type="button"
       class="sp-tab"
       class:active={activeTab === 'shortcuts'}
       onclick={() => { activeTab = 'shortcuts'; }}
     >{$_('settings.tab_shortcuts')}</button>
+    {#if hasAiModule}
     <button
       type="button"
       class="sp-tab"
       class:active={activeTab === 'ai'}
       onclick={() => { activeTab = 'ai'; }}
     >{$_('settings.tab_ai')}</button>
+    {/if}
   </div>
 
   <div class="sp-body">
@@ -153,6 +170,7 @@
         onOpenErrorLog={handleOpenErrorLog}
       />
 
+      {#if hasLuaModule}
       <SettingsTemplateCard
         title={$_('settings.script_template_title')}
         description={$_('settings.script_template_description')}
@@ -190,6 +208,11 @@
           form.autoCompleteFunctionParameters = value;
         }}
       />
+      {/if}
+
+      {#if hasCardImageModule}
+        <SettingsCardImageCard bind:maxSizeKb={form.cardImageMaxSizeKb} />
+      {/if}
 
       <SettingsPackageCard
         title={$_('settings.package_include_title')}
@@ -201,7 +224,7 @@
           form.packageIncludePatternsText = value;
         }}
       />
-    {:else if activeTab === 'snippets'}
+    {:else if activeTab === 'snippets' && hasLuaModule}
       <SettingsSnippetsCard value={form.scriptSnippets} onChange={(value) => { form.scriptSnippets = value; }} />
     {:else if activeTab === 'shortcuts'}
       <SettingsShortcutsCard
@@ -219,7 +242,7 @@
           form.shortcutBindings = bindings;
         }}
       />
-    {:else if activeTab === 'ai'}
+    {:else if activeTab === 'ai' && hasAiModule}
       <SettingsSections context={settingsWorkbenchContext} />
     {/if}
   </div>

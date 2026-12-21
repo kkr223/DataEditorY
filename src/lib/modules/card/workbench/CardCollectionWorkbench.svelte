@@ -21,6 +21,8 @@
     type CardSurfaceId,
   } from '#lib/modules/card/workbench/surfaceState.svelte.ts';
   import { documentRuntime } from '#lib/platform/appRuntime.ts';
+  import { layoutState } from '#lib/stores/layoutMode.svelte.ts';
+  import { _ } from 'svelte-i18n';
   import {
     getCardExplorerState,
     getCardWorkspaceUi,
@@ -31,20 +33,32 @@
   } from '#lib/modules/card/workbench/workspaceMetadataState.svelte.ts';
 
   const focusMode = $derived(cardSurfaceState.activeSurface !== 'card');
+  type SurfaceMetadata = {
+    surfaceId?: string;
+    labelKey?: string;
+    icon?: string;
+    requiresWorkspaceMetadata?: boolean;
+  };
+
   const extensionSurfaces: Array<{
-    surfaceId: Extract<CardSurfaceId, 'image' | 'search' | 'ai'>;
+    surfaceId: string;
+    requiresWorkspaceMetadata: boolean;
     contribution: ReturnType<typeof documentRuntime.registry.findWorkbenchContributions>[number];
   }> = documentRuntime.registry
     .findWorkbenchContributions('card.workbench', 'surface')
     .flatMap((contribution) => {
-      const surfaceId = contribution.metadata?.surfaceId;
-      return surfaceId === 'image' || surfaceId === 'search' || surfaceId === 'ai'
-        ? [{ surfaceId, contribution }]
+      const metadata = contribution.metadata as SurfaceMetadata | undefined;
+      const surfaceId = metadata?.surfaceId;
+      return typeof surfaceId === 'string'
+        ? [{
+            surfaceId,
+            requiresWorkspaceMetadata: metadata?.requiresWorkspaceMetadata === true,
+            contribution,
+          }]
         : [];
     });
   const SURFACE_IDS = new Set<CardSurfaceId>([
     'card',
-    'script',
     ...extensionSurfaces.map(({ surfaceId }) => surfaceId),
   ]);
   let appliedMetadataPath = $state('');
@@ -61,21 +75,21 @@
   } | null>(null);
   let extensionSurfaceError = $state('');
   let extensionLoadSequence = 0;
-  let scriptSurfacePromise: Promise<typeof import('./ScriptSurface.svelte')> | null = null;
-  let scriptOpenSequence = 0;
-  let scriptOpenRequest = $state<{ tabId: string; sequence: number } | null>(null);
-
-  function handleSurfaceSelected(surface: CardSurfaceId) {
-    scriptOpenRequest = surface === 'script' && $activeTab
-      ? { tabId: $activeTab.id, sequence: ++scriptOpenSequence }
-      : null;
-  }
+  let compactExplorerCollapsed = $state(false);
+  const isCompact = $derived(layoutState.mode === 'compact');
 
   onDestroy(() => { metadataApplySequence += 1; });
 
-  function loadScriptSurface() {
-    return scriptSurfacePromise ??= import('./ScriptSurface.svelte');
-  }
+  const metadataReadyForActiveTab = $derived(
+    appliedMetadataTabId === $activeTab?.id
+    && appliedMetadataPath === $activeTab?.path
+    && workspaceMetadataState.ready
+    && workspaceMetadataState.cdbPath === $activeTab?.path,
+  );
+
+  $effect(() => {
+    cardSurfaceState.scriptSelectionReady = metadataReadyForActiveTab;
+  });
 
   $effect(() => {
     const surfaceId = cardSurfaceState.activeSurface;
@@ -109,7 +123,6 @@
     if (nextTabId === hydratedTabId) return;
 
     hydratedTabId = nextTabId;
-    scriptOpenRequest = null;
     metadataApplySequence += 1;
     appliedMetadataPath = '';
     appliedMetadataTabId = '';
@@ -123,6 +136,7 @@
 
     const snapshot = createCdbEditorSnapshot(tab);
     editorState.searchFilters = snapshot.filters;
+    editorState.appliedFilters = snapshot.filters;
     editorState.currentPage = snapshot.page;
     setAllCards(snapshot.cards);
     setTotalCards(snapshot.total);
@@ -177,7 +191,6 @@
         cardSurfaceState.explorerPinned = cardWorkspace.explorerPinned;
       }
     }
-    if (scriptOpenRequest?.tabId === tabId) cardSurfaceState.activeSurface = 'script';
 
     const explorer = getCardExplorerState();
     if (explorer) {
@@ -189,6 +202,7 @@
         ? Number(explorer.page)
         : 1;
       editorState.searchFilters = filters;
+      editorState.appliedFilters = filters;
       editorState.currentPage = page;
       void handleSearch(false, false)
         .then((ok) => {
@@ -242,7 +256,7 @@
   $effect(() => {
     const path = workspaceMetadataState.cdbPath;
     const nextKey = JSON.stringify({
-      filters: editorState.searchFilters,
+      filters: editorState.appliedFilters,
       selectedIds: editorState.selectedIds,
       selectedId: editorState.selectedId,
       selectionAnchorId: editorState.selectionAnchorId,
@@ -254,7 +268,7 @@
 
     lastPersistedExplorerKey = nextKey;
     setCardExplorerState({
-      filters: editorState.searchFilters,
+      filters: editorState.appliedFilters,
       selectedIds: editorState.selectedIds,
       selectedId: editorState.selectedId,
       selectionAnchorId: editorState.selectionAnchorId,
@@ -269,37 +283,52 @@
     class="editor-layout"
     class:focus-mode={focusMode}
     class:explorer-pinned={cardSurfaceState.explorerPinned}
+    class:compact-mode={isCompact}
+    class:compact-collapsed={isCompact && compactExplorerCollapsed}
   >
+    {#if isCompact && compactExplorerCollapsed}
+      <button
+        type="button"
+        class="compact-expand-btn"
+        onclick={() => { compactExplorerCollapsed = false; }}
+        aria-label={$_('mobile.expand_explorer')}
+        title={$_('mobile.expand_explorer')}
+      >
+        ▶
+      </button>
+    {/if}
     <div class="explorer-shell" class:pinned={cardSurfaceState.explorerPinned}>
       <div class="explorer-panel">
+        {#if isCompact && !compactExplorerCollapsed}
+          <button
+            type="button"
+            class="compact-collapse-btn"
+            onclick={() => { compactExplorerCollapsed = true; }}
+            aria-label={$_('mobile.collapse_explorer')}
+            title={$_('mobile.collapse_explorer')}
+          >
+            ◀
+          </button>
+        {/if}
         <CardList />
       </div>
     </div>
 
-    <CardSurfaceRail onSelectSurface={handleSurfaceSelected} />
+    <CardSurfaceRail />
 
     <div class="surface-host">
       <div class="card-surface-pane" class:hidden={cardSurfaceState.activeSurface !== 'card'}>
         <CardEditor />
       </div>
-      {#if cardSurfaceState.activeSurface === 'script'}
-        {#await loadScriptSurface() then module}
-          {@const ScriptSurface = module.default}
-          <ScriptSurface
-            openSelectedRequest={scriptOpenRequest?.tabId === $activeTab?.id ? scriptOpenRequest?.sequence ?? 0 : 0}
-            onOpenSelectedRequestHandled={() => { scriptOpenRequest = null; }}
-            selectionReady={appliedMetadataTabId === $activeTab?.id
-            && appliedMetadataPath === $activeTab?.path
-            && workspaceMetadataState.ready && workspaceMetadataState.cdbPath === $activeTab?.path} />
-        {/await}
-      {:else if extensionSurfaceError}
-        <div class="surface-error" role="alert">{extensionSurfaceError}</div>
-      {:else if loadedExtensionSurface?.id === cardSurfaceState.activeSurface
-        && (loadedExtensionSurface.id !== 'image' || (appliedMetadataTabId === $activeTab?.id
-          && appliedMetadataPath === $activeTab?.path && workspaceMetadataState.ready
-          && workspaceMetadataState.cdbPath === $activeTab?.path))}
-        {@const ExtensionSurface = loadedExtensionSurface.component}
-        <ExtensionSurface />
+      {#if cardSurfaceState.activeSurface !== 'card'}
+        {#if extensionSurfaceError}
+          <div class="surface-error" role="alert">{extensionSurfaceError}</div>
+        {:else if loadedExtensionSurface?.id === cardSurfaceState.activeSurface
+          && (!extensionSurfaces.find((entry) => entry.surfaceId === cardSurfaceState.activeSurface)?.requiresWorkspaceMetadata
+            || metadataReadyForActiveTab)}
+          {@const ExtensionSurface = loadedExtensionSurface.component}
+          <ExtensionSurface />
+        {/if}
       {/if}
     </div>
   </div>
@@ -391,5 +420,55 @@
     padding: 2rem;
     color: var(--state-danger-fg);
     text-align: center;
+  }
+
+  .compact-mode .explorer-shell {
+    flex: 0 0 clamp(17rem, 30vw, 23rem);
+    min-width: clamp(17rem, 30vw, 23rem);
+    max-width: clamp(17rem, 30vw, 23rem);
+  }
+
+  .compact-mode .explorer-panel {
+    position: relative;
+    width: 100%;
+  }
+
+  .compact-mode .explorer-panel :global(.list-pane) {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .compact-mode.compact-collapsed .explorer-shell {
+    flex: 0 0 0;
+    min-width: 0;
+    max-width: 0;
+    overflow: hidden;
+  }
+
+  .compact-collapse-btn,
+  .compact-expand-btn {
+    position: absolute;
+    top: 8px;
+    z-index: 30;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--control-radius);
+    background: var(--bg-surface-active);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+  }
+
+  .compact-collapse-btn {
+    right: 6px;
+  }
+
+  .compact-expand-btn {
+    left: 6px;
   }
 </style>

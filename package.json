@@ -1,6 +1,6 @@
 {
   "name": "dataeditory",
-  "version": "3.4.2",
+  "version": "3.6.2",
   "description": "ygopro card database editor",
   "author": "kkr223",
   "type": "module",
@@ -10,14 +10,18 @@
     "dev": "node scripts/run-variant-build.mjs dev-frontend",
     "dev:base": "node scripts/run-variant-build.mjs dev-frontend base",
     "dev:extra": "node scripts/run-variant-build.mjs dev-frontend extra",
+    "dev:web": "node scripts/run-variant-build.mjs dev-frontend web",
     "build:web:raw": "bun run build:lua-intel && svelte-kit sync && vite build && node scripts/prepare-build-assets.mjs",
     "build": "node scripts/run-variant-build.mjs frontend",
     "build:base": "node scripts/run-variant-build.mjs frontend base",
     "build:extra": "node scripts/run-variant-build.mjs frontend extra",
+    "build:web": "node scripts/run-variant-build.mjs frontend web",
+    "build:web:pages": "node scripts/run-variant-build.mjs frontend web-pages",
     "preview": "vite preview",
     "check": "bun run build:lua-intel && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:base": "node scripts/run-variant-build.mjs check base",
     "check:extra": "node scripts/run-variant-build.mjs check extra",
+    "check:web": "node scripts/run-variant-build.mjs check web",
     "check:watch": "bun run build:lua-intel && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "test": "bun test",
     "clean": "node scripts/clean-build.mjs",
@@ -46,7 +50,7 @@
     "monaco-editor": "^0.55.1",
     "sql.js": "^1.14.1",
     "svelte-i18n": "^4.0.1",
-    "yugioh-card-ts": "github:kkr223/yugioh-card-ts#package-v2.1.0"
+    "yugioh-card-ts": "github:kkr223/yugioh-card#package-v2.1.1"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^4.0.1",

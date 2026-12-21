@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, VecDeque},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 use serde_json::{json, to_value, Value};
@@ -32,6 +32,9 @@ enum UndoEntry {
 pub struct DocumentHostState {
     undo: Mutex<HashMap<String, VecDeque<UndoEntry>>>,
     pending_assets: Mutex<HashMap<String, Vec<(CardAssetIdChange, bool)>>>,
+    /// Serializes mutations and undo per document so a failed undo cannot
+    /// interleave with a newer command and corrupt the stack order.
+    operations: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl DocumentHostState {
@@ -39,31 +42,83 @@ impl DocumentHostState {
         Self {
             undo: Mutex::new(HashMap::new()),
             pending_assets: Mutex::new(HashMap::new()),
+            operations: Mutex::new(HashMap::new()),
         }
     }
 
+    /// Per-document operation lock shared by `execute` and `undo`.
+    fn operation_lock(&self, document_id: &str) -> Arc<Mutex<()>> {
+        let mut locks = self
+            .operations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        locks
+            .entry(document_id.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
+    /// Reverts uncommitted asset changes and drops all host state for the
+    /// document. Every pending change is attempted even if earlier ones fail,
+    /// and the state is always removed so a failed rollback cannot wedge the
+    /// document open. The first error is reported.
     pub fn clear(&self, document_id: &str) -> Result<(), String> {
-        let mut pending = self
+        let changes = self
             .pending_assets
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(changes) = pending.get_mut(document_id) {
-            while let Some((assets, applied)) = changes.last() {
-                if *applied {
-                    assets.rollback()?;
-                } else {
-                    assets.reapply()?;
-                }
-                changes.pop();
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(document_id)
+            .unwrap_or_default();
+        self.undo
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(document_id);
+        self.operations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(document_id);
+        let mut first_error = None;
+        // Only moves that are still applied need to be undone. A move that was
+        // already rolled back by undo matches the last saved CDB state.
+        for (assets, _applied) in changes.into_iter().rev().filter(|(_, applied)| *applied) {
+            if let Err(error) = assets.rollback() {
+                first_error.get_or_insert(error);
             }
         }
-        pending.remove(document_id);
-        let mut undo = self
-            .undo
+        first_error.map_or(Ok(()), Err)
+    }
+
+    /// Reverts uncommitted asset changes and clears host state for every tracked
+    /// document (used as a last-resort safety net on process exit).
+    pub fn clear_all(&self) {
+        let mut ids: Vec<String> = self
+            .pending_assets
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        undo.remove(document_id);
-        Ok(())
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        ids.extend(
+            self.undo
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .keys()
+                .cloned(),
+        );
+        ids.extend(
+            self.operations
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .keys()
+                .cloned(),
+        );
+        ids.sort();
+        ids.dedup();
+        for document_id in ids {
+            if let Err(error) = self.clear(&document_id) {
+                eprintln!("Failed to clear document host state for {document_id} on exit: {error}");
+            }
+        }
     }
 
     fn record_asset_change(&self, document_id: &str, change: CardAssetIdChange, applied: bool) {
@@ -80,6 +135,20 @@ impl DocumentHostState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(document_id);
+        // Asset moves are now part of the saved file. Undoing card operations
+        // afterwards must not move files back to their previous IDs.
+        if let Some(stack) = self
+            .undo
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_mut(document_id)
+        {
+            for entry in stack.iter_mut() {
+                if let UndoEntry::Upsert { asset_change, .. } = entry {
+                    *asset_change = None;
+                }
+            }
+        }
     }
 }
 
@@ -212,6 +281,10 @@ pub fn execute(
     document_id: String,
     command: CardCollectionCommand,
 ) -> Result<ProviderCommandResult, String> {
+    let operation_lock = state.operation_lock(&document_id);
+    let _operation_guard = operation_lock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut value = None;
     match command {
         CardCollectionCommand::Upsert {
@@ -356,10 +429,7 @@ fn require_matching_card(
     current: Option<&CardDto>,
     expected: Option<&CardDto>,
 ) -> Result<(), String> {
-    if expected.is_some_and(|card| card.code != id)
-        || to_value(current).map_err(|err| err.to_string())?
-            != to_value(expected).map_err(|err| err.to_string())?
-    {
+    if expected.is_some_and(|card| card.code != id) || current != expected {
         return Err(format!(
             "Card {id} changed since it was reviewed. Review the current card before applying."
         ));
@@ -372,6 +442,10 @@ pub fn undo(
     sessions: &OpenCdbSessions,
     document_id: String,
 ) -> Result<ProviderCommandResult, String> {
+    let operation_lock = state.operation_lock(&document_id);
+    let _operation_guard = operation_lock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let entry = {
         let mut undo = state
             .undo
@@ -480,6 +554,68 @@ mod tests {
         services::cdb_session::open_cdb_tab_in_dir,
         test_helpers::{create_test_cdb, make_temp_dir},
     };
+
+    #[test]
+    fn alternate_artwork_upsert_copies_card_data_without_copying_assets() {
+        let root = make_temp_dir("alternate-artwork");
+        let source = root.join("cards.cdb");
+        create_test_cdb(&source, &[(100, 1)]);
+        let assets = ["script/c100.lua", "pics/100.jpg", "pics/field/100.png"];
+        for asset in assets {
+            let path = root.join(asset);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"original asset").unwrap();
+        }
+        let sessions = OpenCdbSessions(Mutex::new(HashMap::new()));
+        open_cdb_tab_in_dir(
+            &sessions,
+            &root.join("sessions"),
+            "artwork".into(),
+            source.to_string_lossy().into(),
+        )
+        .unwrap();
+        let state = DocumentHostState::new();
+        let original = cdb_cards::get_card_by_id(&sessions, "artwork".into(), 100)
+            .unwrap()
+            .unwrap();
+        let alternate = CardDto {
+            code: 101,
+            alias: original.code,
+            ..original.clone()
+        };
+        execute(
+            &state,
+            &sessions,
+            "artwork".into(),
+            CardCollectionCommand::Upsert {
+                cards: vec![alternate.clone()],
+                expected_cards: Some(vec![None]),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            cdb_cards::get_card_by_id(&sessions, "artwork".into(), 101)
+                .unwrap()
+                .unwrap(),
+            alternate
+        );
+        for asset in assets {
+            assert_eq!(fs::read(root.join(asset)).unwrap(), b"original asset");
+            assert!(!root.join(asset.replace("100", "101")).exists());
+        }
+        undo(&state, &sessions, "artwork".into()).unwrap();
+        assert!(cdb_cards::get_card_by_id(&sessions, "artwork".into(), 101)
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            cdb_cards::get_card_by_id(&sessions, "artwork".into(), 100)
+                .unwrap()
+                .unwrap(),
+            original
+        );
+        drop(sessions);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn workspace_search_uses_unsaved_working_copy_and_original_script_directory() {
@@ -1143,4 +1279,52 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn deleted_cdb_metadata_does_not_reserve_ids_in_a_sibling_cdb() {
+        let root = make_temp_dir("deleted-cdb-metadata");
+        let first = root.join("a.cdb");
+        let second = root.join("b.cdb");
+        create_test_cdb(&first, &[(200, 1)]);
+        crate::services::metadata::save_workspace_metadata(
+            first.to_string_lossy().into(),
+            json!({"ui":{"cardExplorer":{"selectedId":200}},
+                "image":{"perCard":{"200":{"form":{"name":"Old A"}}}}}),
+            None,
+        ).unwrap();
+        let old_metadata = fs::read(root.join(".dey/a.workspace.json")).unwrap();
+        fs::remove_file(&first).unwrap();
+        create_test_cdb(&second, &[(100, 1)]);
+        let second_metadata = crate::services::metadata::load_workspace_metadata(
+            second.to_string_lossy().into(),
+        ).unwrap();
+        assert!(second_metadata["image"].get("perCard").is_none());
+        let sessions = OpenCdbSessions(Mutex::new(HashMap::new()));
+        open_cdb_tab_in_dir(
+            &sessions, &root.join("sessions"), "b".into(), second.to_string_lossy().into(),
+        ).unwrap();
+        let state = DocumentHostState::new();
+        execute(
+            &state, &sessions, "b".into(),
+            CardCollectionCommand::ReplaceCardId {
+                card: CardDto { code: 200, name: "New B".into(), ..Default::default() },
+                original_card_id: 100,
+                remove_original: false,
+                expected_target: None,
+            },
+        ).unwrap();
+        save(&state, &sessions, "b".into(), None).unwrap();
+        state.clear("b").unwrap();
+        cdb_session::close_cdb_tab(&sessions, "b".into()).unwrap();
+        open_cdb_tab_in_dir(
+            &sessions, &root.join("sessions"), "reopened".into(), second.to_string_lossy().into(),
+        ).unwrap();
+        let card = cdb_cards::get_card_by_id(&sessions, "reopened".into(), 200).unwrap().unwrap();
+        assert_eq!(card.name, "New B");
+        assert_eq!(fs::read(root.join(".dey/a.workspace.json")).unwrap(), old_metadata);
+        cdb_session::close_cdb_tab(&sessions, "reopened".into()).unwrap();
+        drop(sessions);
+        let _ = fs::remove_dir_all(root);
+    }
+
 }

@@ -1,4 +1,5 @@
 import { showToast } from '#lib/stores/toast.svelte.ts';
+import { bundledResourceUrl } from '#lib/core/bundledResources.ts';
 import { loadPopularSetcodes } from '#lib/services/setcodeCatalog.ts';
 import { getSetcode } from '#lib/domain/card/setcode.ts';
 import { cloneEditableCard, cloneLoadedCardForEditing, createCardSnapshot } from '#lib/domain/card/draft.ts';
@@ -60,7 +61,7 @@ type CardEditorMountInput = {
 
 export function createCardEditorLifecycleController(input: CardEditorLifecycleControllerInput) {
   function getDefaultCoverSrc() {
-    return input.getCoverImageSrc() || '/resources/cover.jpg';
+    return input.getCoverImageSrc() || bundledResourceUrl('cover.jpg');
   }
 
   function syncSetcodesFromCard(card: CardDataEntry) {
@@ -127,11 +128,12 @@ export function createCardEditorLifecycleController(input: CardEditorLifecycleCo
     resetDraftCard();
   }
 
-  function isDraftDirty() {
+  function isDraftDirty(snapshot?: string) {
     return isDraftStateDirty({
       draftCard: input.getDraftCard(),
       originalCardCode: input.getOriginalCardCode(),
       lastLoadedCardSnapshot: input.getLastLoadedCardSnapshot(),
+      snapshot,
     });
   }
 
@@ -231,10 +233,11 @@ export function trackDraftUndoEffect(input: {
   suspendDraftUndoTracking: number;
   trackedDraftSnapshot: string;
   draftUndoHistory: DraftUndoEntry[];
+  snapshot?: string;
   setTrackedDraftSnapshot: (snapshot: string) => void;
   setDraftUndoHistory: (history: DraftUndoEntry[]) => void;
 }) {
-  const snapshot = createCardSnapshot(input.draftCard);
+  const snapshot = input.snapshot ?? createCardSnapshot(input.draftCard);
   if (input.suspendDraftUndoTracking > 0) {
     input.setTrackedDraftSnapshot(snapshot);
     return;

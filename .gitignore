@@ -12,6 +12,8 @@ pnpm-debug.log*
 # SvelteKit / Vite
 .svelte-kit/
 build/
+build-standalone/
+build-web/
 dist/
 /package/
 .vite/
