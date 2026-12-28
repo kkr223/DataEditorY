@@ -126,14 +126,18 @@ pub enum CardCollectionCommand {
     ReplaceCardId {
         card: CardDto,
         original_card_id: u32,
-        #[serde(default = "default_remove_original")]
+        #[serde(default = "default_true")]
         remove_original: bool,
         #[serde(default)]
         expected_target: Option<CardDto>,
+        #[serde(default = "default_true")]
+        copy_images: bool,
+        #[serde(default = "default_true")]
+        copy_scripts: bool,
     },
 }
 
-fn default_remove_original() -> bool {
+fn default_true() -> bool {
     true
 }
 
@@ -327,8 +331,20 @@ mod tests {
         .expect("replace card id command should deserialize");
         assert!(matches!(
             replace,
-            CardCollectionCommand::ReplaceCardId { card, original_card_id, remove_original, expected_target }
-                if card.code == 200 && original_card_id == 100 && remove_original && expected_target.is_none()
+            CardCollectionCommand::ReplaceCardId {
+                card,
+                original_card_id,
+                remove_original,
+                expected_target,
+                copy_images,
+                copy_scripts,
+            }
+                if card.code == 200
+                    && original_card_id == 100
+                    && remove_original
+                    && expected_target.is_none()
+                    && copy_images
+                    && copy_scripts
         ));
 
         let snapshot = CardDto {

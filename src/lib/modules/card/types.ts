@@ -55,7 +55,15 @@ export type CardCollectionQuery =
 export type CardCollectionCommand =
   | { kind: 'upsert'; cards: CardDataEntry[]; expectedCards?: Array<CardDataEntry | null> }
   | { kind: 'delete'; cardIds: number[] }
-  | { kind: 'replaceCardId'; card: CardDataEntry; originalCardId: number; removeOriginal?: boolean; expectedTarget?: CardDataEntry | null };
+  | {
+      kind: 'replaceCardId';
+      card: CardDataEntry;
+      originalCardId: number;
+      removeOriginal?: boolean;
+      expectedTarget?: CardDataEntry | null;
+      copyImages?: boolean;
+      copyScripts?: boolean;
+    };
 
 export type CardIdChange = {
   originalCardId: number;

@@ -57,6 +57,12 @@ pub fn save_app_settings(
     settings.card_image_max_size_kb = request
         .card_image_max_size_kb
         .unwrap_or(settings.card_image_max_size_kb);
+    settings.copy_image_on_save_as = request
+        .copy_image_on_save_as
+        .unwrap_or(settings.copy_image_on_save_as);
+    settings.copy_script_on_save_as = request
+        .copy_script_on_save_as
+        .unwrap_or(settings.copy_script_on_save_as);
     if let Some(package_include_patterns) = request.package_include_patterns {
         settings.package_include_patterns =
             normalize_package_include_patterns(Some(package_include_patterns));

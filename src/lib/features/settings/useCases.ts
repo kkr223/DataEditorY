@@ -85,6 +85,8 @@ export async function saveSettingsFlow(input: {
       autoCompleteFunctionParameters: input.form.autoCompleteFunctionParameters,
       scriptEditorFontSize: input.form.scriptEditorFontSize,
       cardImageMaxSizeKb: input.form.cardImageMaxSizeKb,
+      copyImageOnSaveAs: input.form.copyImageOnSaveAs,
+      copyScriptOnSaveAs: input.form.copyScriptOnSaveAs,
       scriptSnippets: input.form.scriptSnippets,
       packageIncludePatterns: parsePackageIncludePatternsText(input.form.packageIncludePatternsText),
       shortcutBindings: input.form.shortcutBindings,
