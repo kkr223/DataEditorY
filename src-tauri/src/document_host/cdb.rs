@@ -26,6 +26,7 @@ enum UndoEntry {
     },
     Delete {
         cards: Vec<CardDto>,
+        rolled_back_assets: Vec<CardAssetIdChange>,
     },
 }
 
@@ -130,6 +131,28 @@ impl DocumentHostState {
             .push((change, applied));
     }
 
+    fn take_uncommitted_copied_assets(
+        &self,
+        document_id: &str,
+        card_ids: &[u32],
+    ) -> Vec<CardAssetIdChange> {
+        let mut pending = self
+            .pending_assets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(entries) = pending.get_mut(document_id) else {
+            return Vec::new();
+        };
+        let mut matched = Vec::new();
+        for (change, applied) in entries.iter_mut().rev() {
+            if *applied && !change.remove_original && card_ids.contains(&change.target_id) {
+                *applied = false;
+                matched.push(change.clone());
+            }
+        }
+        matched
+    }
+
     fn commit_asset_changes(&self, document_id: &str) {
         self.pending_assets
             .lock()
@@ -144,8 +167,15 @@ impl DocumentHostState {
             .get_mut(document_id)
         {
             for entry in stack.iter_mut() {
-                if let UndoEntry::Upsert { asset_change, .. } = entry {
-                    *asset_change = None;
+                match entry {
+                    UndoEntry::Upsert { asset_change, .. } => {
+                        *asset_change = None;
+                    }
+                    UndoEntry::Delete {
+                        rolled_back_assets, ..
+                    } => {
+                        rolled_back_assets.clear();
+                    }
                 }
             }
         }
@@ -340,16 +370,34 @@ pub fn execute(
                 sessions,
                 crate::models::cdb::DeleteCardsRequest {
                     tab_id: document_id.clone(),
-                    card_ids,
+                    card_ids: card_ids.clone(),
                 },
             )?;
-            push_undo(state, document_id, UndoEntry::Delete { cards });
+            let copied_assets = state.take_uncommitted_copied_assets(&document_id, &card_ids);
+            let mut rolled_back_assets = Vec::new();
+            for asset_change in copied_assets {
+                if asset_change.rollback().is_ok() {
+                    rolled_back_assets.push(asset_change);
+                } else {
+                    state.record_asset_change(&document_id, asset_change, true);
+                }
+            }
+            push_undo(
+                state,
+                document_id,
+                UndoEntry::Delete {
+                    cards,
+                    rolled_back_assets,
+                },
+            );
         }
         CardCollectionCommand::ReplaceCardId {
             card,
             original_card_id,
             remove_original,
             expected_target,
+            copy_images,
+            copy_scripts,
         } => {
             if card.code == original_card_id {
                 return Err("Replacement card ID must differ from the original ID".to_string());
@@ -386,6 +434,8 @@ pub fn execute(
                         original_card_id,
                         card.code,
                         remove_original,
+                        remove_original || copy_images,
+                        remove_original || copy_scripts,
                     )?;
                     let id_change = json!({
                         "originalCardId": original_card_id,
@@ -499,7 +549,10 @@ pub fn undo(
                     state.record_asset_change(&document_id, assets, false);
                 }
             }
-            UndoEntry::Delete { cards } => {
+            UndoEntry::Delete {
+                cards,
+                rolled_back_assets,
+            } => {
                 cdb_cards::modify_cards(
                     sessions,
                     crate::models::cdb::ModifyCardsRequest {
@@ -507,6 +560,11 @@ pub fn undo(
                         cards,
                     },
                 )?;
+                for assets in rolled_back_assets.into_iter().rev() {
+                    if assets.reapply().is_ok() {
+                        state.record_asset_change(&document_id, assets, true);
+                    }
+                }
             }
         }
         Ok(())
@@ -785,6 +843,8 @@ mod tests {
                 remove_original: true,
                 expected_target: cdb_cards::get_card_by_id(&sessions, "replace-test".into(), 200)
                     .unwrap(),
+                copy_images: true,
+                copy_scripts: true,
             },
         )
         .expect("replace card ID");
@@ -858,6 +918,8 @@ mod tests {
                     original_card_id: 100,
                     remove_original,
                     expected_target: None,
+                    copy_images: true,
+                    copy_scripts: true,
                 },
             )
             .unwrap();
@@ -942,6 +1004,8 @@ mod tests {
                         original_card_id: 100,
                         remove_original,
                         expected_target: expected.clone(),
+                        copy_images: true,
+                        copy_scripts: true,
                     },
                 );
                 assert!(result.err().unwrap().contains("changed since"));
@@ -1145,6 +1209,8 @@ mod tests {
                 original_card_id: 100,
                 remove_original: true,
                 expected_target: None,
+                copy_images: true,
+                copy_scripts: true,
             }
         )
         .is_err());
@@ -1239,6 +1305,8 @@ mod tests {
                             original_card_id: 100,
                             remove_original,
                             expected_target: None,
+                            copy_images: true,
+                            copy_scripts: true,
                         },
                     )
                     .unwrap();
@@ -1311,6 +1379,8 @@ mod tests {
                 original_card_id: 100,
                 remove_original: false,
                 expected_target: None,
+                copy_images: true,
+                copy_scripts: true,
             },
         ).unwrap();
         save(&state, &sessions, "b".into(), None).unwrap();
@@ -1323,6 +1393,300 @@ mod tests {
         assert_eq!(card.name, "New B");
         assert_eq!(fs::read(root.join(".dey/a.workspace.json")).unwrap(), old_metadata);
         cdb_session::close_cdb_tab(&sessions, "reopened".into()).unwrap();
+        drop(sessions);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn save_as_then_delete_allows_saving_at_the_same_id_again() {
+        let root = make_temp_dir("save-as-delete-resave");
+        let source_path = root.join("cards.cdb");
+        create_test_cdb(&source_path, &[(100, 1)]);
+        fs::create_dir_all(root.join("pics")).unwrap();
+        fs::create_dir_all(root.join("script")).unwrap();
+        fs::write(root.join("pics/100.jpg"), b"art-100").unwrap();
+        fs::write(root.join("script/c100.lua"), b"script-100").unwrap();
+
+        let sessions = OpenCdbSessions(Mutex::new(HashMap::new()));
+        open_cdb_tab_in_dir(
+            &sessions,
+            &root.join("sessions"),
+            "doc".into(),
+            source_path.to_string_lossy().into(),
+        )
+        .unwrap();
+        let state = DocumentHostState::new();
+
+        // 1. Save As 100 -> 101
+        execute(
+            &state,
+            &sessions,
+            "doc".into(),
+            CardCollectionCommand::ReplaceCardId {
+                card: CardDto {
+                    code: 101,
+                    name: "Copy 1".into(),
+                    ..Default::default()
+                },
+                original_card_id: 100,
+                remove_original: false,
+                expected_target: None,
+                copy_images: true,
+                copy_scripts: true,
+            },
+        )
+        .unwrap();
+        assert!(root.join("pics/101.jpg").is_file());
+        assert!(root.join("script/c101.lua").is_file());
+
+        // 2. Delete 101 -> uncommitted copied assets are also cleaned up
+        execute(
+            &state,
+            &sessions,
+            "doc".into(),
+            CardCollectionCommand::Delete {
+                card_ids: vec![101],
+            },
+        )
+        .unwrap();
+        assert!(!root.join("pics/101.jpg").exists());
+        assert!(!root.join("script/c101.lua").exists());
+
+        // 3. Save As 100 -> 101 again succeeds
+        execute(
+            &state,
+            &sessions,
+            "doc".into(),
+            CardCollectionCommand::ReplaceCardId {
+                card: CardDto {
+                    code: 101,
+                    name: "Copy 2".into(),
+                    ..Default::default()
+                },
+                original_card_id: 100,
+                remove_original: false,
+                expected_target: None,
+                copy_images: true,
+                copy_scripts: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            cdb_cards::get_card_by_id(&sessions, "doc".into(), 101)
+                .unwrap()
+                .unwrap()
+                .name,
+            "Copy 2"
+        );
+        assert_eq!(fs::read(root.join("pics/101.jpg")).unwrap(), b"art-100");
+
+        // 4. Delete 101 and move 100 -> 101 (remove_original: true) also succeeds
+        execute(
+            &state,
+            &sessions,
+            "doc".into(),
+            CardCollectionCommand::Delete {
+                card_ids: vec![101],
+            },
+        )
+        .unwrap();
+        execute(
+            &state,
+            &sessions,
+            "doc".into(),
+            CardCollectionCommand::ReplaceCardId {
+                card: CardDto {
+                    code: 101,
+                    name: "Moved".into(),
+                    ..Default::default()
+                },
+                original_card_id: 100,
+                remove_original: true,
+                expected_target: None,
+                copy_images: true,
+                copy_scripts: true,
+            },
+        )
+        .unwrap();
+        assert!(cdb_cards::get_card_by_id(&sessions, "doc".into(), 100).unwrap().is_none());
+        assert_eq!(
+            cdb_cards::get_card_by_id(&sessions, "doc".into(), 101)
+                .unwrap()
+                .unwrap()
+                .name,
+            "Moved"
+        );
+
+        cdb_session::close_cdb_tab(&sessions, "doc".into()).unwrap();
+        drop(sessions);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn save_as_preserves_preexisting_target_assets_after_commit_and_delete() {
+        let root = make_temp_dir("save-as-preserves-committed-assets");
+        let source_path = root.join("cards.cdb");
+        create_test_cdb(&source_path, &[(100, 1)]);
+        fs::create_dir_all(root.join("pics")).unwrap();
+        fs::write(root.join("pics/100.jpg"), b"art-100").unwrap();
+
+        let sessions = OpenCdbSessions(Mutex::new(HashMap::new()));
+        open_cdb_tab_in_dir(
+            &sessions,
+            &root.join("sessions"),
+            "doc".into(),
+            source_path.to_string_lossy().into(),
+        )
+        .unwrap();
+        let state = DocumentHostState::new();
+
+        // Save As 100 -> 101 and commit CDB so pics/101.jpg becomes committed.
+        execute(
+            &state,
+            &sessions,
+            "doc".into(),
+            CardCollectionCommand::ReplaceCardId {
+                card: CardDto {
+                    code: 101,
+                    name: "Committed Copy".into(),
+                    ..Default::default()
+                },
+                original_card_id: 100,
+                remove_original: false,
+                expected_target: None,
+                copy_images: true,
+                copy_scripts: true,
+            },
+        )
+        .unwrap();
+        save(&state, &sessions, "doc".into(), None).unwrap();
+
+        // Customize pics/101.jpg and delete card 101.
+        fs::write(root.join("pics/101.jpg"), b"custom-101").unwrap();
+        execute(
+            &state,
+            &sessions,
+            "doc".into(),
+            CardCollectionCommand::Delete {
+                card_ids: vec![101],
+            },
+        )
+        .unwrap();
+        assert_eq!(fs::read(root.join("pics/101.jpg")).unwrap(), b"custom-101");
+
+        // Save As 100 -> 101 again must succeed and keep the existing custom asset.
+        execute(
+            &state,
+            &sessions,
+            "doc".into(),
+            CardCollectionCommand::ReplaceCardId {
+                card: CardDto {
+                    code: 101,
+                    name: "Re-saved Copy".into(),
+                    ..Default::default()
+                },
+                original_card_id: 100,
+                remove_original: false,
+                expected_target: None,
+                copy_images: true,
+                copy_scripts: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            cdb_cards::get_card_by_id(&sessions, "doc".into(), 101)
+                .unwrap()
+                .unwrap()
+                .name,
+            "Re-saved Copy"
+        );
+        assert_eq!(fs::read(root.join("pics/101.jpg")).unwrap(), b"custom-101");
+
+        // Undoing the re-save must not delete the pre-existing custom asset.
+        undo(&state, &sessions, "doc".into()).unwrap();
+        assert!(cdb_cards::get_card_by_id(&sessions, "doc".into(), 101).unwrap().is_none());
+        assert_eq!(fs::read(root.join("pics/101.jpg")).unwrap(), b"custom-101");
+
+        cdb_session::close_cdb_tab(&sessions, "doc".into()).unwrap();
+        drop(sessions);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn save_as_respects_copy_images_and_copy_scripts_flags() {
+        let root = make_temp_dir("save-as-asset-toggles");
+        let source_path = root.join("cards.cdb");
+        create_test_cdb(&source_path, &[(100, 1)]);
+        fs::create_dir_all(root.join("pics")).unwrap();
+        fs::create_dir_all(root.join("script")).unwrap();
+        fs::write(root.join("pics/100.jpg"), b"art-100").unwrap();
+        fs::write(root.join("script/c100.lua"), b"script-100").unwrap();
+
+        let sessions = OpenCdbSessions(Mutex::new(HashMap::new()));
+        open_cdb_tab_in_dir(
+            &sessions,
+            &root.join("sessions"),
+            "doc".into(),
+            source_path.to_string_lossy().into(),
+        )
+        .unwrap();
+        let state = DocumentHostState::new();
+
+        // Neither image nor script
+        execute(
+            &state,
+            &sessions,
+            "doc".into(),
+            CardCollectionCommand::ReplaceCardId {
+                card: CardDto { code: 101, ..Default::default() },
+                original_card_id: 100,
+                remove_original: false,
+                expected_target: None,
+                copy_images: false,
+                copy_scripts: false,
+            },
+        )
+        .unwrap();
+        assert!(!root.join("pics/101.jpg").exists());
+        assert!(!root.join("script/c101.lua").exists());
+
+        // Image only
+        execute(
+            &state,
+            &sessions,
+            "doc".into(),
+            CardCollectionCommand::ReplaceCardId {
+                card: CardDto { code: 102, ..Default::default() },
+                original_card_id: 100,
+                remove_original: false,
+                expected_target: None,
+                copy_images: true,
+                copy_scripts: false,
+            },
+        )
+        .unwrap();
+        assert!(root.join("pics/102.jpg").is_file());
+        assert!(!root.join("script/c102.lua").exists());
+
+        // Script only
+        execute(
+            &state,
+            &sessions,
+            "doc".into(),
+            CardCollectionCommand::ReplaceCardId {
+                card: CardDto { code: 103, ..Default::default() },
+                original_card_id: 100,
+                remove_original: false,
+                expected_target: None,
+                copy_images: false,
+                copy_scripts: true,
+            },
+        )
+        .unwrap();
+        assert!(!root.join("pics/103.jpg").exists());
+        assert!(root.join("script/c103.lua").is_file());
+
+        cdb_session::close_cdb_tab(&sessions, "doc".into()).unwrap();
         drop(sessions);
         let _ = fs::remove_dir_all(root);
     }

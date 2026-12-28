@@ -223,6 +223,8 @@ pub(crate) fn to_settings_payload(
             settings.script_editor_font_size,
         )),
         card_image_max_size_kb: settings.card_image_max_size_kb,
+        copy_image_on_save_as: settings.copy_image_on_save_as,
+        copy_script_on_save_as: settings.copy_script_on_save_as,
         script_snippets: settings.script_snippets.unwrap_or_else(|| "{}".into()),
         package_include_patterns: normalize_package_include_patterns(Some(
             settings.package_include_patterns,

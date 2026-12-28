@@ -140,8 +140,9 @@ struct AssetMove {
 
 #[derive(Clone)]
 pub(crate) struct CardAssetIdChange {
+    pub(crate) target_id: u32,
     files: Vec<AssetMove>,
-    remove_original: bool,
+    pub(crate) remove_original: bool,
 }
 
 fn copy_new_file(source: &Path, destination: &Path) -> Result<(), String> {
@@ -176,55 +177,70 @@ impl CardAssetIdChange {
         original_id: u32,
         target_id: u32,
         remove_original: bool,
+        include_images: bool,
+        include_scripts: bool,
     ) -> Result<Self, String> {
-        if cdb_path.trim().is_empty() {
+        if cdb_path.trim().is_empty() || (!include_images && !include_scripts) {
             return Ok(Self {
+                target_id,
                 files: Vec::new(),
                 remove_original,
             });
         }
         let directory = cdb_dir_from_path(cdb_path)?;
         let mut pending = Vec::new();
-        for field in [false, true] {
-            let folder = if field {
-                directory.join("pics").join("field")
-            } else {
-                directory.join("pics")
-            };
-            for extension in IMAGE_EXTENSIONS {
-                let source = folder.join(format!("{original_id}.{extension}"));
-                if source.is_file() {
-                    pending.push(AssetMove {
-                        source,
-                        target: folder.join(format!("{target_id}.{extension}")),
-                        fingerprint: None,
-                    });
+        if include_images {
+            for field in [false, true] {
+                let folder = if field {
+                    directory.join("pics").join("field")
+                } else {
+                    directory.join("pics")
+                };
+                for extension in IMAGE_EXTENSIONS {
+                    let source = folder.join(format!("{original_id}.{extension}"));
+                    if source.is_file() {
+                        pending.push(AssetMove {
+                            source,
+                            target: folder.join(format!("{target_id}.{extension}")),
+                            fingerprint: None,
+                        });
+                    }
                 }
             }
         }
-        let source = script_path(&directory, original_id);
-        if source.is_file() {
-            pending.push(AssetMove {
-                source,
-                target: script_path(&directory, target_id),
-                fingerprint: None,
-            });
-        }
-        // Refuse collisions before changing any files; never overwrite another card's assets.
-        for file in &pending {
-            if file.target.exists() {
-                return Err(format!(
-                    "Card asset already exists: {}",
-                    file.target.display()
-                ));
+        if include_scripts {
+            let source = script_path(&directory, original_id);
+            if source.is_file() {
+                pending.push(AssetMove {
+                    source,
+                    target: script_path(&directory, target_id),
+                    fingerprint: None,
+                });
             }
         }
+        if remove_original {
+            // Refuse collisions before changing any files; never overwrite another card's assets.
+            for file in &pending {
+                if file.target.exists() {
+                    return Err(format!(
+                        "Card asset already exists: {}",
+                        file.target.display()
+                    ));
+                }
+            }
+        } else {
+            // When duplicating a card (Save As), preserve any pre-existing target
+            // assets rather than blocking the save.
+            pending.retain(|file| !file.target.exists());
+        }
         let change = Self {
+            target_id,
             files: pending,
             remove_original,
         };
         let applied = change.write_files()?;
         Ok(Self {
+            target_id,
             files: applied,
             remove_original,
         })
@@ -267,7 +283,22 @@ impl CardAssetIdChange {
     }
 
     pub(crate) fn reapply(&self) -> Result<(), String> {
-        self.write_files().map(|_| ())
+        if self.remove_original {
+            self.write_files().map(|_| ())
+        } else {
+            let pending = self
+                .files
+                .iter()
+                .filter(|file| file.source.is_file() && !file.target.exists())
+                .cloned()
+                .collect();
+            let filtered = Self {
+                target_id: self.target_id,
+                files: pending,
+                remove_original: false,
+            };
+            filtered.write_files().map(|_| ())
+        }
     }
 
     /// Applies every pending move and records target fingerprints. Files that
@@ -306,7 +337,8 @@ mod tests {
     #[test]
     fn unsaved_cdb_id_changes_do_not_touch_unrelated_files() {
         for remove_original in [true, false] {
-            let change = CardAssetIdChange::apply("", 100, 200, remove_original).unwrap();
+            let change =
+                CardAssetIdChange::apply("", 100, 200, remove_original, true, true).unwrap();
             assert!(change.files.is_empty());
             change.rollback().unwrap();
             change.reapply().unwrap();

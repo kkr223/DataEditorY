@@ -76,7 +76,18 @@ export async function saveDraftCardFlow(input: {
     && input.originalCardCode !== targetCode;
   const mutationTabId = input.tabId;
   const ok = shouldReplaceId
-    ? await replaceCardIdInTab(mutationTabId, dbCard, input.originalCardCode as number, false, !!input.removeOriginal, input.expectedTarget ?? null)
+    ? await replaceCardIdInTab(
+      mutationTabId,
+      dbCard,
+      input.originalCardCode as number,
+      false,
+      !!input.removeOriginal,
+      input.expectedTarget ?? null,
+      {
+        copyImages: appSettingsState.values.copyImageOnSaveAs !== false,
+        copyScripts: appSettingsState.values.copyScriptOnSaveAs !== false,
+      },
+    )
     : await modifyCardsInTab(mutationTabId, [dbCard], false,
       input.expectedTarget === undefined ? undefined : [input.expectedTarget]);
   if (!ok) {

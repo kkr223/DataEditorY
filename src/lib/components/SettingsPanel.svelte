@@ -19,6 +19,7 @@
     saveSettingsFlow,
   } from '#lib/features/settings/useCases.ts';
   import SettingsCoverAndLog from '#lib/features/settings/components/SettingsCoverAndLog.svelte';
+  import SettingsCardSaveCard from '#lib/features/settings/components/SettingsCardSaveCard.svelte';
   import SettingsHeader from '#lib/features/settings/components/SettingsHeader.svelte';
   import SettingsCardImageCard from '#lib/features/settings/components/SettingsCardImageCard.svelte';
   import { documentRuntime } from '#lib/platform/appRuntime.ts';
@@ -168,6 +169,19 @@
         onPickCover={handlePickCover}
         onClearCover={handleClearCover}
         onOpenErrorLog={handleOpenErrorLog}
+      />
+
+      <SettingsCardSaveCard
+        title={$_('settings.save_as_card_title')}
+        description={$_('settings.save_as_card_description')}
+        copyImageLabel={$_('settings.copy_image_on_save_as')}
+        copyImageHint={$_('settings.copy_image_on_save_as_hint')}
+        copyScriptLabel={$_('settings.copy_script_on_save_as')}
+        copyScriptHint={$_('settings.copy_script_on_save_as_hint')}
+        copyImageOnSaveAs={form.copyImageOnSaveAs}
+        copyScriptOnSaveAs={form.copyScriptOnSaveAs}
+        onCopyImageChange={(value) => { form.copyImageOnSaveAs = value; }}
+        onCopyScriptChange={(value) => { form.copyScriptOnSaveAs = value; }}
       />
 
       {#if hasLuaModule}

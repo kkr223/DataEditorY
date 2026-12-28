@@ -18,6 +18,8 @@ export interface AppSettingsPayload {
   autoCompleteFunctionParameters: boolean;
   scriptEditorFontSize: number;
   cardImageMaxSizeKb?: number;
+  copyImageOnSaveAs?: boolean;
+  copyScriptOnSaveAs?: boolean;
   scriptSnippets?: string;
   packageIncludePatterns: string[];
   shortcutBindings: Record<string, string>;
@@ -70,6 +72,8 @@ function createDefaultSettings(): AppSettingsPayload {
     autoCompleteFunctionParameters: true,
     scriptEditorFontSize: DEFAULT_SCRIPT_EDITOR_FONT_SIZE,
     cardImageMaxSizeKb: 0,
+    copyImageOnSaveAs: true,
+    copyScriptOnSaveAs: true,
     scriptSnippets: DEFAULT_SCRIPT_SNIPPETS,
     packageIncludePatterns: [...DEFAULT_PACKAGE_INCLUDE_PATTERNS],
     shortcutBindings: normalizeShortcutBindingMap(undefined),
@@ -181,6 +185,8 @@ function applySettings(payload: AppSettingsPayload) {
     autoCompleteFunctionParameters: payload.autoCompleteFunctionParameters !== false,
     scriptEditorFontSize: normalizeScriptEditorFontSize(payload.scriptEditorFontSize),
     cardImageMaxSizeKb: payload.cardImageMaxSizeKb ?? 0,
+    copyImageOnSaveAs: payload.copyImageOnSaveAs !== false,
+    copyScriptOnSaveAs: payload.copyScriptOnSaveAs !== false,
     scriptSnippets: payload.scriptSnippets ?? DEFAULT_SCRIPT_SNIPPETS,
     packageIncludePatterns: normalizePackageIncludePatterns(payload.packageIncludePatterns),
     shortcutBindings: normalizeShortcutBindingMap(payload.shortcutBindings),
@@ -288,6 +294,8 @@ export async function saveAppSettings(input: {
   autoCompleteFunctionParameters?: boolean;
   scriptEditorFontSize?: number;
   cardImageMaxSizeKb?: number;
+  copyImageOnSaveAs?: boolean;
+  copyScriptOnSaveAs?: boolean;
   scriptSnippets?: string;
   packageIncludePatterns?: string[];
   shortcutBindings?: Record<string, string>;
@@ -309,6 +317,8 @@ export async function saveAppSettings(input: {
         autoCompleteFunctionParameters: input.autoCompleteFunctionParameters,
         scriptEditorFontSize: input.scriptEditorFontSize === undefined ? undefined : normalizeScriptEditorFontSize(input.scriptEditorFontSize),
         cardImageMaxSizeKb: input.cardImageMaxSizeKb,
+        copyImageOnSaveAs: input.copyImageOnSaveAs,
+        copyScriptOnSaveAs: input.copyScriptOnSaveAs,
         scriptSnippets: input.scriptSnippets,
         packageIncludePatterns: input.packageIncludePatterns
           ? normalizePackageIncludePatterns(input.packageIncludePatterns)

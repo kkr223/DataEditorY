@@ -21,6 +21,8 @@ pub(crate) struct PersistedAppSettings {
     pub(crate) auto_complete_function_parameters: bool,
     pub(crate) script_editor_font_size: u32,
     pub(crate) card_image_max_size_kb: u32,
+    pub(crate) copy_image_on_save_as: bool,
+    pub(crate) copy_script_on_save_as: bool,
     pub(crate) script_snippets: Option<String>,
     pub(crate) package_include_patterns: Vec<String>,
     pub(crate) shortcut_bindings: HashMap<String, String>,
@@ -42,6 +44,8 @@ impl Default for PersistedAppSettings {
             auto_complete_function_parameters: true,
             script_editor_font_size: DEFAULT_SCRIPT_EDITOR_FONT_SIZE,
             card_image_max_size_kb: 0,
+            copy_image_on_save_as: true,
+            copy_script_on_save_as: true,
             script_snippets: None,
             package_include_patterns: DEFAULT_PACKAGE_INCLUDE_PATTERNS
                 .iter()
@@ -68,6 +72,8 @@ pub(crate) struct AppSettingsPayload {
     pub(crate) auto_complete_function_parameters: bool,
     pub(crate) script_editor_font_size: u32,
     pub(crate) card_image_max_size_kb: u32,
+    pub(crate) copy_image_on_save_as: bool,
+    pub(crate) copy_script_on_save_as: bool,
     pub(crate) script_snippets: String,
     pub(crate) package_include_patterns: Vec<String>,
     pub(crate) shortcut_bindings: HashMap<String, String>,
@@ -91,6 +97,8 @@ pub(crate) struct SaveAppSettingsRequest {
     pub(crate) auto_complete_function_parameters: Option<bool>,
     pub(crate) script_editor_font_size: Option<u32>,
     pub(crate) card_image_max_size_kb: Option<u32>,
+    pub(crate) copy_image_on_save_as: Option<bool>,
+    pub(crate) copy_script_on_save_as: Option<bool>,
     pub(crate) script_snippets: Option<String>,
     pub(crate) package_include_patterns: Option<Vec<String>>,
     pub(crate) shortcut_bindings: Option<HashMap<String, String>>,
@@ -186,6 +194,8 @@ mod tests {
         assert_eq!(settings.agent_max_steps, DEFAULT_AI_MAX_STEPS);
         assert_eq!(settings.script_editor_font_size, 14);
         assert_eq!(settings.card_image_max_size_kb, 0);
+        assert!(settings.copy_image_on_save_as);
+        assert!(settings.copy_script_on_save_as);
     }
 
     #[test]

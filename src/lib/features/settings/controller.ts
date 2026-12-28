@@ -17,6 +17,8 @@ export type SettingsFormState = {
   autoCompleteFunctionParameters: boolean;
   scriptEditorFontSize: number;
   cardImageMaxSizeKb: number;
+  copyImageOnSaveAs: boolean;
+  copyScriptOnSaveAs: boolean;
   scriptSnippets: string;
   packageIncludePatternsText: string;
   shortcutBindings: Record<string, string>;
@@ -37,6 +39,8 @@ export function createSettingsFormState(): SettingsFormState {
     autoCompleteFunctionParameters: true,
     scriptEditorFontSize: DEFAULT_SCRIPT_EDITOR_FONT_SIZE,
     cardImageMaxSizeKb: 0,
+    copyImageOnSaveAs: true,
+    copyScriptOnSaveAs: true,
     scriptSnippets: DEFAULT_SCRIPT_SNIPPETS,
     packageIncludePatternsText: '',
     shortcutBindings: normalizeShortcutBindingMap(undefined),
@@ -91,6 +95,8 @@ export function hydrateSettingsForm(
   form.autoCompleteFunctionParameters = values.autoCompleteFunctionParameters;
   form.scriptEditorFontSize = normalizeScriptEditorFontSize(values.scriptEditorFontSize);
   form.cardImageMaxSizeKb = values.cardImageMaxSizeKb ?? 0;
+  form.copyImageOnSaveAs = values.copyImageOnSaveAs !== false;
+  form.copyScriptOnSaveAs = values.copyScriptOnSaveAs !== false;
   form.scriptSnippets = values.scriptSnippets ?? DEFAULT_SCRIPT_SNIPPETS;
   form.packageIncludePatternsText = formatPackageIncludePatternsText(values.packageIncludePatterns);
   const nextShortcutBindings = normalizeShortcutBindingMap(values.shortcutBindings);
@@ -123,6 +129,8 @@ export function isSettingsFormDirty(
     || form.autoCompleteFunctionParameters !== values.autoCompleteFunctionParameters
     || form.scriptEditorFontSize !== normalizeScriptEditorFontSize(values.scriptEditorFontSize)
     || form.cardImageMaxSizeKb !== (values.cardImageMaxSizeKb ?? 0)
+    || form.copyImageOnSaveAs !== (values.copyImageOnSaveAs !== false)
+    || form.copyScriptOnSaveAs !== (values.copyScriptOnSaveAs !== false)
     || form.scriptSnippets !== (values.scriptSnippets ?? DEFAULT_SCRIPT_SNIPPETS)
     || formatPackageIncludePatternsText(parsePackageIncludePatternsText(form.packageIncludePatternsText)) !== formatPackageIncludePatternsText(values.packageIncludePatterns)
     || formatShortcutBindings(form.shortcutBindings) !== formatShortcutBindings(values.shortcutBindings)

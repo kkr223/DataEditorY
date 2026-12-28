@@ -78,6 +78,10 @@ export async function replaceCardIdInTab(
   refreshCachedSearch = true,
   removeOriginal = true,
   expectedTarget: CardDataEntry | null = null,
+  options?: {
+    copyImages?: boolean;
+    copyScripts?: boolean;
+  },
 ): Promise<boolean> {
   const tab = get(tabs).find((item) => item.id === tabId);
   if (!tab || card.code === originalCardId) return false;
@@ -91,6 +95,8 @@ export async function replaceCardIdInTab(
         originalCardId,
         removeOriginal,
         expectedTarget,
+        copyImages: options?.copyImages,
+        copyScripts: options?.copyScripts,
       } satisfies CardCollectionCommand,
     );
     if (result.value?.cardIdChange) {
